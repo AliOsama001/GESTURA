@@ -11,7 +11,7 @@ A 4-wheel car built around **two ESP32 DevKit V1** boards:
 
 | Mode | How it drives |
 |---|---|
-| **Optical** | Autonomous obstacle avoidance using the two front ultrasonic sensors; the IR sensor stops the car on very close objects |
+| **Optical** | Autonomous obstacle avoidance using the two front ultrasonic sensors (proportional steering); the IR sensor triggers a reverse-and-turn escape on very close objects |
 | **Hand** | Tilt the glove; MPU6050 angles are sent to the car over ESP-NOW as left/right motor speeds |
 | **Web** | The car creates its own WiFi network; a phone browser controls it at `192.168.4.1` |
 
@@ -122,10 +122,10 @@ More details: [`docs/esp-now-link.md`](docs/esp-now-link.md).
 | MPU6050 driver | done |
 | ESP-NOW link (both boards) | not written |
 | Web server + page | not written |
-| Optical mode | not written |
+| Optical mode | done (proportional + escape) |
 | Hand mode | not written |
 | Web mode | not written |
-| `main.cpp` for both boards | not written |
+| `main.cpp` | car done, hand not written |
 
 ## Safety notes
 

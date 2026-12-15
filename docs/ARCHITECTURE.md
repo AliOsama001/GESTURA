@@ -212,7 +212,7 @@ mapping, not in the driver.
 3. Initialize `WebServer` (HTTP + WebSocket, serves `/` and status).
 4. Start in **Optical** mode; show it on the LCD.
 
-### Main loop (planned)
+### Main loop
 
 ```
 loop every ~20 ms:
@@ -237,18 +237,39 @@ callback and HTTP handlers only store the latest command and timestamp.
 
 **Optical**
 
+Proportional steering: both distances feed one equation, so the car arcs
+around obstacles instead of stop-and-turn.
+
 ```
-if ir_front.blocked()                          -> stop            (priority)
-read left and right ultrasonic (~120 ms total)
-if left < 20 cm and right < 20 cm              -> stop
-if left < 20 cm                                -> turn right
-if right < 20 cm                               -> turn left
-otherwise                                      -> forward at DEFAULT_SPEED
+if escaping                                  -> continue reverse/turn phase
+if ir_front.blocked()                        -> escape (reverse, then spin right)
+
+left  = us_left.read_cm()                    (~60 ms)
+right = us_right.read_cm()                   (~60 ms)
+
+if either reading == -1                      -> stop ("SENSOR ERR")
+if left <= 20 cm and right <= 20 cm          -> escape (reverse, then spin right)
+
+nearest = min(left, right)
+base    = DEFAULT_SPEED * (nearest - 20) / (60 - 20)   clamped 0..DEFAULT_SPEED
+steer   = 0.8 * (right - left)                         clamped +/-50
+
+left_speed  = clamp(base + steer, -100, 100)
+right_speed = clamp(base - steer, -100, 100)
 ```
 
+| Situation | Result |
+|---|---|
+| both far | straight at full speed |
+| one side closer | base drops, steering curves away |
+| one side very close | base 0, steering spins in place |
+| both close / IR hit | reverse 300 ms, then spin right 400 ms |
+
 The 20 ms control loop cannot read both ultrasonic sensors quickly (each
-read needs 60 ms spacing), so optical mode updates its decision every
-~120–150 ms. That is intentional and safe at car speeds.
+read needs 60 ms spacing), so a normal decision takes ~130 ms. Escape
+phases are non-blocking: `update()` returns immediately and the motors
+keep moving until the phase time is up. The LCD line 2 shows
+`L.. R.. left/right` so the equation can be watched live.
 
 **Hand**
 
@@ -311,7 +332,12 @@ All magic numbers live in each board's `config.hpp`.
 |---|---|---|
 | `MOTOR_PWM_FREQ_HZ` | 1000 | L298N PWM frequency |
 | `DEFAULT_SPEED` | 60 | percent for optical/web defaults |
-| `OBSTACLE_STOP_CM` | 20 | stop distance |
+| `OBSTACLE_STOP_CM` | 20 | emergency stop distance |
+| `OBSTACLE_SLOW_CM` | 60 | start slowing here |
+| `OBSTACLE_STEER_GAIN` | 0.8 | speed % per cm difference |
+| `OBSTACLE_STEER_MAX` | 50 | steering clamp |
+| `ESCAPE_BACK_MS` | 300 | escape reverse phase |
+| `ESCAPE_TURN_MS` | 400 | escape spin phase |
 | `US_READ_GAP_MS` | 60 | anti-crosstalk gap |
 | `LINK_TIMEOUT_MS` | 500 | ESP-NOW safety stop |
 | `BUTTON_DEBOUNCE_MS` | 200 | mode button |
@@ -361,9 +387,10 @@ first-start MAC address step.
 | `docs/` | pinout, link, architecture |
 | `net/link` | empty |
 | `net/web_server` | empty |
-| `modes/*` | empty |
-| `main.cpp` (both) | empty |
+| `modes/optical` | implemented (proportional + escape) |
+| `modes/hand`, `modes/web` | empty |
+| `main.cpp` | car done (optical + placeholders), hand empty |
 | `web/index.html` | empty |
 
 Next steps: link (both boards) → temporary test mains → hand mode →
-web mode → optical mode → mode button and final LCD integration.
+web mode → mode button and final LCD integration.

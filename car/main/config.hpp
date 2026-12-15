@@ -36,7 +36,12 @@ constexpr int PIN_MODE_BUTTON = 4;
 // ---- Behaviour ----
 constexpr int MOTOR_PWM_FREQ_HZ = 1000;   // L298N is happy at 1 kHz
 constexpr int DEFAULT_SPEED     = 60;     // percent, 0..100
-constexpr int OBSTACLE_STOP_CM  = 20;     // optical mode: stop distance
+constexpr int OBSTACLE_STOP_CM  = 20;     // optical: emergency distance
+constexpr int OBSTACLE_SLOW_CM  = 60;     // optical: start slowing here
+constexpr float OBSTACLE_STEER_GAIN = 0.8f;  // speed % per cm difference
+constexpr int OBSTACLE_STEER_MAX    = 50;    // steering cap
+constexpr int ESCAPE_BACK_MS    = 300;    // optical: reverse phase
+constexpr int ESCAPE_TURN_MS    = 400;    // optical: spin phase
 constexpr int US_READ_GAP_MS    = 60;     // read sensors one at a time (no crosstalk)
 constexpr int LINK_TIMEOUT_MS   = 500;    // hand mode: stop if no packet
 constexpr int BUTTON_DEBOUNCE_MS = 200;
