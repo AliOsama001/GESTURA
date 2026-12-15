@@ -1,0 +1,115 @@
+# Pinout and wiring
+
+Boards: **ESP32 DevKit V1 (30-pin)**.
+
+Rules that always apply:
+
+- GPIO **6–11** are connected to the flash chip — never use them.
+- GPIO **34–39** are **input-only** (no output, no internal pull-up).
+- All grounds (ESP32, L298N, sensors, battery) must be connected together.
+- Never feed 5 V into an ESP32 GPIO. Use a divider on HC-SR04 ECHO.
+
+## Car board (ESP32 #1)
+
+| GPIO | Function | Notes |
+|---:|---|---|
+| 25 | L298N **ENA** (left PWM) | remove the ENA jumper |
+| 26 | L298N **IN1** (left) | |
+| 27 | L298N **IN2** (left) | |
+| 32 | L298N **ENB** (right PWM) | remove the ENB jumper |
+| 33 | L298N **IN3** (right) | |
+| 14 | L298N **IN4** (right) | |
+| 5 | Ultrasonic **left TRIG** | |
+| 34 | Ultrasonic **left ECHO** | input-only, needs divider |
+| 18 | Ultrasonic **right TRIG** | |
+| 35 | Ultrasonic **right ECHO** | input-only, needs divider |
+| 36 | IR sensor **OUT** | input-only, front bumper |
+| 21 | LCD **SDA** | I2C |
+| 22 | LCD **SCL** | I2C |
+| 4 | Mode button | to GND, internal pull-up |
+| GND | common ground | L298N, sensors, LCD, battery |
+
+Firmware constants: `car/main/config.hpp`.
+
+### L298N
+
+- Battery goes to the screw terminal `+12V` / `GND` (7.4–12 V for 4 motors).
+- L298N GND must be connected to ESP32 GND.
+- The 5 V output of the L298N can power the ESP32 **only** if the battery is
+  at least ~7.4 V. Otherwise power the ESP32 separately.
+- Remove the **ENA and ENB jumpers**: the ESP32 drives those pins with PWM.
+- Left channel: both left motors wired in parallel. Right channel: both right
+  motors in parallel.
+- If one side spins the wrong way, swap that side's two motor wires (or its
+  IN1/IN2 order in `main.cpp`).
+
+### Ultrasonic HC-SR04 (x2)
+
+- VCC to **5 V**, GND to GND.
+- TRIG connects directly to the ESP32.
+- ECHO is a **5 V output**. Use a divider before the ESP32:
+
+```
+HC-SR04 ECHO ──[ 1 kΩ ]──┬── ESP32 GPIO 34 / 35
+                          │
+                       [ 2 kΩ ]
+                          │
+                         GND
+```
+
+That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
+
+- Mount at **10–15 cm height**, front-left and front-right.
+- Angle each sensor **15–20° outward** (not more — 30° leaves a blind spot
+  straight ahead). Both sensors must point roughly forward.
+
+### IR sensor
+
+- VCC 3.3 V (or 5 V if the module requires it), GND, OUT to GPIO 36.
+- The default config expects **active LOW** (`IR_DETECTED_LEVEL = 0`).
+  If your module does the opposite, change that constant.
+- Mounted at the **front center**, a few cm above the floor.
+- Turn the potentiometer so the LED lights only for objects within a few cm.
+  This sensor is a **last-resort bumper**, not a range finder.
+
+### LCD 16x2 with I2C backpack
+
+- VCC **5 V**, GND, SDA → GPIO 21, SCL → GPIO 22.
+- Address is usually `0x27`; some modules use `0x3F`. Change `LCD_I2C_ADDR`
+  in `config.hpp` if the screen stays blank.
+- If the screen is blank but powered, turn the **contrast potentiometer** on
+  the back of the backpack.
+- Keep SDA/SCL wires short.
+
+### Mode button
+
+- One side to **GPIO 4**, the other to **GND**.
+- Internal pull-up is enabled in firmware; a short press cycles the mode.
+
+## Hand board (ESP32 #2)
+
+| GPIO | Function | Notes |
+|---:|---|---|
+| 21 | MPU6050 **SDA** | I2C |
+| 22 | MPU6050 **SCL** | I2C |
+| 3.3 V | MPU6050 **VCC** | do not use 5 V |
+| GND | MPU6050 **GND** | |
+
+- Address `0x68` (AD0 tied low, default on GY-521 boards).
+- Most GY-521 modules already have I2C pull-ups.
+- Mount the MPU rigidly to the glove. Its axis signs depend on orientation;
+  if forward/back control is inverted, swap the signs in the hand's mapping.
+- Power the hand board from a small battery/power bank (USB) — it is wireless.
+- Hold the glove still during boot: the driver captures the neutral pose.
+
+## Planned network settings
+
+| Setting | Value | Where |
+|---|---|---|
+| Car WiFi AP SSID | `Car-01` (planned) | `car/main/config.hpp` |
+| Car WiFi AP password | `12345678` (planned) | `car/main/config.hpp` |
+| WiFi channel | `6` (planned) | both configs |
+| ESP-NOW rate | 50 packets/s | `SEND_INTERVAL_MS = 20` |
+| Link safety timeout | 500 ms | `LINK_TIMEOUT_MS` |
+
+See [`esp-now-link.md`](esp-now-link.md) for the MAC address step.
