@@ -39,8 +39,8 @@ Mpu::Mpu(int sda_pin, int scl_pin, int addr)
 bool Mpu::init() {
     i2c_config_t cfg = {};
     cfg.mode = I2C_MODE_MASTER;
-    cfg.sda_io_num = sda_pin_;
-    cfg.scl_io_num = scl_pin_;
+    cfg.sda_io_num = (gpio_num_t)sda_pin_;
+    cfg.scl_io_num = (gpio_num_t)scl_pin_;
     cfg.sda_pullup_en = GPIO_PULLUP_ENABLE;
     cfg.scl_pullup_en = GPIO_PULLUP_ENABLE;
     cfg.master.clk_speed = I2C_FREQ_HZ;
@@ -78,9 +78,9 @@ bool Mpu::init() {
     return true;
 }
 
-void Mpu::update() {
+bool Mpu::update() {
     float ax, ay, az;
-    if (!read_accel(&ax, &ay, &az)) return;
+    if (!read_accel(&ax, &ay, &az)) return false;
 
     float pitch = raw_pitch_deg(ax, ay, az) - pitch_offset_;
     float roll = raw_roll_deg(ay, az) - roll_offset_;
@@ -88,6 +88,7 @@ void Mpu::update() {
     // Low-pass filter to remove accelerometer jitter.
     pitch_ = FILTER_ALPHA * pitch_ + (1.0f - FILTER_ALPHA) * pitch;
     roll_ = FILTER_ALPHA * roll_ + (1.0f - FILTER_ALPHA) * roll;
+    return true;
 }
 
 float Mpu::pitch() const {

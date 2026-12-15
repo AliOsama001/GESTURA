@@ -75,8 +75,9 @@ Car/
 
 ## Build and flash
 
-Requirements: **ESP-IDF v5.x** and the ESP32 target. Two USB cables (one per
-board) are recommended.
+Requirements: **ESP-IDF v5.3 or newer** (tested with v6.1) and the `esp32`
+target. The car uses the legacy I2C driver, which is still shipped with
+ESP-IDF.
 
 ### Car board
 
@@ -102,12 +103,49 @@ group).
 ### First start
 
 1. Flash the car and watch the serial monitor at boot. It prints the car's
-   **STA MAC address**.
-2. Copy that address into `hand/main/config.hpp` as `CAR_MAC`.
-3. Flash the hand board.
+   **STA MAC address** and starts a WiFi access point named `Car-01`.
+2. The hand ships with `CAR_MAC` set to the ESP-NOW **broadcast** address, so
+   the radio link works without any configuration. For a targeted (unicast)
+   link, copy the car's STA MAC into `hand/main/config.hpp` and flash the hand.
+3. Flash the hand board. **Hold the glove still for about half a second** at
+   power-up: the MPU driver learns that pose as "flat".
 4. Keep both boards on the same WiFi channel (channel 6, set in config).
 
 More details: [`docs/esp-now-link.md`](docs/esp-now-link.md).
+
+## How to use
+
+### Optical (default)
+
+Power the car. It starts in **OPTICAL** mode and drives around on its own,
+steering between obstacles. The LCD shows `MODE: OPTICAL`.
+
+### Hand
+
+1. Power the hand board and hold it still during boot (~0.5 s).
+2. Short-press the car button once: the LCD shows `MODE: HAND`.
+3. Tilt forward/back to drive, tilt left/right to steer. Flat hand = stop.
+4. If a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
+   `hand/main/config.hpp` and re-flash the hand.
+
+If no ESP-NOW packet arrives for 500 ms (glove off, out of range, empty
+battery), the car stops automatically.
+
+### Web
+
+1. Short-press the car button until the LCD shows `MODE: WEB`.
+2. On a phone, connect to WiFi **`Car-01`**, password **`12345678`**.
+3. Open **`http://192.168.4.1`**.
+4. Hold the arrow buttons to drive; the slider sets the speed.
+
+The page is reachable in every mode, but the car only obeys it in **WEB**
+mode. The page sends a heartbeat 10 times per second; if the phone sleeps or
+the page is closed, the car stops within 500 ms.
+
+### Mode button
+
+A short press cycles **OPTICAL → HAND → WEB → OPTICAL**. Keep the button held
+to stop the motors immediately; release it to resume the selected mode.
 
 ## Project status
 
@@ -120,16 +158,19 @@ More details: [`docs/esp-now-link.md`](docs/esp-now-link.md).
 | IR driver | done |
 | LCD driver | done |
 | MPU6050 driver | done |
-| ESP-NOW link (both boards) | not written |
-| Web server + page | not written |
+| ESP-NOW link (both boards) | done, wired into both mains |
+| Web server + page | done (WebSocket + embedded page) |
 | Optical mode | done (proportional + escape) |
-| Hand mode | not written |
-| Web mode | not written |
-| `main.cpp` | car done, hand not written |
+| Hand mode | done (50 Hz speeds + 500 ms timeout) |
+| Web mode | done (WebSocket + 500 ms timeout) |
+| `main.cpp` | done on both boards |
+| Build | car and hand compile for `esp32` (ESP-IDF v6.1) |
+| Hardware test | not run yet |
 
 ## Safety notes
 
-- The car stops automatically if no ESP-NOW packet arrives for 500 ms.
+- The car stops automatically if no ESP-NOW packet arrives for 500 ms in hand mode.
+- The same 500 ms stop applies in web mode when the browser stops sending.
 - Always power the motors from the battery, never from the ESP32 3.3 V pin.
 - HC-SR04 ECHO outputs 5 V — use a resistor divider before the ESP32.
 - All boards must share a common ground.

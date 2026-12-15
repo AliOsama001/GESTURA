@@ -5,4 +5,10 @@ idf_component_register(
         "net/link/link.cpp"
     INCLUDE_DIRS
         "."
+    PRIV_REQUIRES
+        driver
+        esp_event
+        esp_netif
+        esp_wifi
+        nvs_flash
 )

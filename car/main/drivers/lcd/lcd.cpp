@@ -25,8 +25,8 @@ Lcd::Lcd(int sda_pin, int scl_pin, int addr)
 void Lcd::init() {
     i2c_config_t cfg = {};
     cfg.mode = I2C_MODE_MASTER;
-    cfg.sda_io_num = sda_pin_;
-    cfg.scl_io_num = scl_pin_;
+    cfg.sda_io_num = (gpio_num_t)sda_pin_;
+    cfg.scl_io_num = (gpio_num_t)scl_pin_;
     cfg.sda_pullup_en = GPIO_PULLUP_ENABLE;
     cfg.scl_pullup_en = GPIO_PULLUP_ENABLE;
     cfg.master.clk_speed = I2C_FREQ_HZ;

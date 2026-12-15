@@ -98,18 +98,22 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 - Address `0x68` (AD0 tied low, default on GY-521 boards).
 - Most GY-521 modules already have I2C pull-ups.
 - Mount the MPU rigidly to the glove. Its axis signs depend on orientation;
-  if forward/back control is inverted, swap the signs in the hand's mapping.
+  if a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
+  `hand/main/config.hpp` (no need to edit the mapping code).
 - Power the hand board from a small battery/power bank (USB) — it is wireless.
 - Hold the glove still during boot: the driver captures the neutral pose.
 
-## Planned network settings
+## Network settings
 
 | Setting | Value | Where |
 |---|---|---|
-| Car WiFi AP SSID | `Car-01` (planned) | `car/main/config.hpp` |
-| Car WiFi AP password | `12345678` (planned) | `car/main/config.hpp` |
-| WiFi channel | `6` (planned) | both configs |
+| Car WiFi AP SSID | `Car-01` | `car/main/config.hpp` |
+| Car WiFi AP password | `12345678` | `car/main/config.hpp` |
+| WiFi channel | `6` | both configs |
 | ESP-NOW rate | 50 packets/s | `SEND_INTERVAL_MS = 20` |
 | Link safety timeout | 500 ms | `LINK_TIMEOUT_MS` |
+| Hand target MAC | broadcast by default | `CAR_MAC` in `hand/main/config.hpp` |
 
-See [`esp-now-link.md`](esp-now-link.md) for the MAC address step.
+The hand defaults to the broadcast address so the link works without copying
+anything. For a targeted link, replace `CAR_MAC` with the car's **STA MAC**
+(the car prints it at boot). See [`esp-now-link.md`](esp-now-link.md).

@@ -46,7 +46,6 @@ void Motor::init() {
     ch_cfg.gpio_num = en_pin_;
     ch_cfg.speed_mode = LEDC_LOW_SPEED_MODE;
     ch_cfg.channel = (ledc_channel_t)channel_;
-    ch_cfg.intr_type = LEDC_INTR_DISABLE;
     ch_cfg.timer_sel = LEDC_TIMER_0;
     ch_cfg.duty = 0;
     ch_cfg.hpoint = 0;

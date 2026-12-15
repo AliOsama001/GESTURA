@@ -33,6 +33,11 @@ constexpr int LCD_ROWS = 2;
 // ---- Mode button (to GND, internal pull-up) ----
 constexpr int PIN_MODE_BUTTON = 4;
 
+// ---- WiFi AP (web mode) + ESP-NOW ----
+constexpr char WIFI_AP_SSID[] = "Car-01";
+constexpr char WIFI_AP_PASSWORD[] = "12345678";
+constexpr int WIFI_CHANNEL = 6;
+
 // ---- Behaviour ----
 constexpr int MOTOR_PWM_FREQ_HZ = 1000;   // L298N is happy at 1 kHz
 constexpr int DEFAULT_SPEED     = 60;     // percent, 0..100

@@ -12,5 +12,15 @@ idf_component_register(
         "modes/web/mode_web.cpp"
     INCLUDE_DIRS
         "."
+    PRIV_REQUIRES
+        driver
+        esp_event
+        esp_driver_gpio
+        esp_driver_ledc
+        esp_http_server
+        esp_netif
+        esp_timer
+        esp_wifi
+        nvs_flash
     EMBED_FILES "web/index.html"
 )

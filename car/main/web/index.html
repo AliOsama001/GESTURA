@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0a0a0b">
+<title>ESP32 Car</title>
+<style>
+  :root {
+    --bg: #0a0a0b;
+    --panel: #141416;
+    --line: #29292e;
+    --text: #f4f4f5;
+    --muted: #8b8b93;
+    --accent: #d8ff3e;
+    --danger: #ff4d4d;
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    min-height: 100%;
+    overscroll-behavior: none;
+  }
+
+  body {
+    background:
+      radial-gradient(1100px 520px at 50% -12%, #1c1c21 0%, transparent 62%),
+      var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    justify-content: center;
+    min-height: 100dvh;
+    padding: 22px 18px 30px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .app {
+    width: 100%;
+    max-width: 420px;
+    margin: auto 0;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+
+  .brand {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+  }
+
+  .brand span { color: var(--accent); }
+
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+  }
+
+  .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--danger);
+    box-shadow: 0 0 10px rgba(255, 77, 77, 0.55);
+    transition: background 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .status.ok { color: var(--text); }
+
+  .status.ok .dot {
+    background: var(--accent);
+    box-shadow: 0 0 10px rgba(216, 255, 62, 0.55);
+  }
+
+  .speed {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 18px;
+    padding: 15px 18px 18px;
+  }
+
+  .speed-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+
+  .speed-head label {
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.18em;
+  }
+
+  output {
+    font-size: 30px;
+    font-weight: 800;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  output::after {
+    content: "%";
+    margin-left: 2px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+
+  input[type="range"] {
+    width: 100%;
+    height: 6px;
+    margin: 4px 0 2px;
+    border-radius: 999px;
+    background: #2a2a30;
+    outline: none;
+    appearance: none;
+    -webkit-appearance: none;
+  }
+
+  input[type="range"]::-webkit-slider-thumb {
+    width: 26px;
+    height: 26px;
+    border: 4px solid var(--panel);
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+    cursor: pointer;
+    appearance: none;
+    -webkit-appearance: none;
+  }
+
+  input[type="range"]::-moz-range-thumb {
+    width: 18px;
+    height: 18px;
+    border: 4px solid var(--panel);
+    border-radius: 50%;
+    background: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent);
+    cursor: pointer;
+  }
+
+  .pad {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 74px);
+    grid-template-areas:
+      ".    up    ."
+      "left stop right"
+      ".    down  .";
+    gap: 10px;
+    touch-action: none;
+  }
+
+  .key {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    background: linear-gradient(180deg, #1b1b1f, #131315);
+    color: var(--text);
+    font-family: inherit;
+    font-size: 22px;
+    line-height: 1;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    box-shadow: 0 6px 0 #070709, 0 10px 24px rgba(0, 0, 0, 0.45);
+    transition: transform 0.06s ease, background 0.12s ease,
+                border-color 0.12s ease, color 0.12s ease;
+  }
+
+  .key.active {
+    border-color: var(--accent);
+    background: var(--accent);
+    color: #0a0a0b;
+    transform: translateY(3px);
+    box-shadow: 0 3px 0 #070709;
+  }
+
+  .key.stop {
+    color: var(--muted);
+    font-size: 15px;
+    letter-spacing: 0.08em;
+  }
+
+  .key.stop.active {
+    border-color: #ff5c5c;
+    background: #ff5c5c;
+    color: #0a0a0b;
+  }
+
+  .up    { grid-area: up; }
+  .left  { grid-area: left; }
+  .stop  { grid-area: stop; }
+  .right { grid-area: right; }
+  .down  { grid-area: down; }
+
+  .hint {
+    margin: -2px 0 0;
+    color: var(--muted);
+    font-size: 12.5px;
+    text-align: center;
+  }
+
+  .wifi {
+    margin: -10px 0 0;
+    color: #5f5f68;
+    font-size: 11.5px;
+    text-align: center;
+  }
+
+  .wifi strong {
+    color: #9a9aa3;
+    font-weight: 600;
+  }
+
+  @media (max-height: 720px) {
+    body { padding-top: 14px; padding-bottom: 18px; }
+    .app { gap: 14px; }
+    .pad { grid-template-rows: repeat(3, 64px); }
+  }
+</style>
+</head>
+<body>
+  <main class="app">
+    <header>
+      <div class="brand">ESP32 <span>CAR</span></div>
+      <div id="status" class="status" role="status" aria-live="polite">
+        <span class="dot"></span>
+        <span id="statusText">connecting</span>
+      </div>
+    </header>
+
+    <section class="speed" aria-label="Speed">
+      <div class="speed-head">
+        <label for="speed">SPEED</label>
+        <output id="speedValue" for="speed">60</output>
+      </div>
+      <input id="speed" type="range" min="0" max="100" step="1" value="60">
+    </section>
+
+    <section class="pad" aria-label="Drive controls">
+      <button class="key up"    data-dir="f" aria-label="Forward"  aria-pressed="false">&#9650;</button>
+      <button class="key left"  data-dir="l" aria-label="Turn left" aria-pressed="false">&#9664;</button>
+      <button class="key stop"  data-dir="s" aria-label="Stop">STOP</button>
+      <button class="key right" data-dir="r" aria-label="Turn right" aria-pressed="false">&#9654;</button>
+      <button class="key down"  data-dir="b" aria-label="Backward" aria-pressed="false">&#9660;</button>
+    </section>
+
+    <p class="hint">Hold a button to drive &middot; release to stop</p>
+    <p class="wifi">WiFi <strong>Car-01</strong> &middot; password <strong>12345678</strong></p>
+    <p class="wifi">Car must show <strong>MODE: WEB</strong> on its LCD</p>
+  </main>
+
+<script>
+(function () {
+  "use strict";
+
+  var statusEl = document.getElementById("status");
+  var statusText = document.getElementById("statusText");
+  var speedEl = document.getElementById("speed");
+  var speedValue = document.getElementById("speedValue");
+  var buttons = Array.prototype.slice.call(
+    document.querySelectorAll("[data-dir]")
+  );
+
+  var ws = null;
+  var dir = null;
+  var reconnectTimer = null;
+
+  function setStatus(ok, text) {
+    statusEl.classList.toggle("ok", ok);
+    statusText.textContent = text;
+  }
+
+  function renderButtons() {
+    buttons.forEach(function (button) {
+      var on = dir !== null && button.dataset.dir === dir;
+      button.classList.toggle("active", on);
+      if (button.dataset.dir !== "s") {
+        button.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+    });
+  }
+
+  function send() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    var speed = Number(speedEl.value);
+    var left = 0;
+    var right = 0;
+
+    if (dir === "f")      { left = speed;  right = speed; }
+    else if (dir === "b") { left = -speed; right = -speed; }
+    else if (dir === "l") { left = -speed; right = speed; }
+    else if (dir === "r") { left = speed;  right = -speed; }
+
+    ws.send(left + "," + right);
+  }
+
+  function setDir(next) {
+    if (dir === next) {
+      renderButtons();
+      return;
+    }
+    dir = next;
+    renderButtons();
+    send();
+  }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    ws = new WebSocket("ws://" + location.host + "/ws");
+
+    ws.onopen = function () {
+      setStatus(true, "connected");
+      send();
+    };
+
+    ws.onclose = function () {
+      ws = null;
+      setStatus(false, "reconnecting");
+      reconnectTimer = setTimeout(connect, 1500);
+    };
+
+    ws.onerror = function () {
+      if (ws) ws.close();
+    };
+  }
+
+  buttons.forEach(function (button) {
+    var buttonDir = button.dataset.dir;
+
+    if (buttonDir === "s") {
+      button.addEventListener("pointerdown", function (event) {
+        if (event.button !== undefined && event.button !== 0) return;
+        event.preventDefault();
+        setDir(null);
+      });
+      return;
+    }
+
+    button.addEventListener("pointerdown", function (event) {
+      if (event.button !== undefined && event.button !== 0) return;
+      event.preventDefault();
+      try { button.setPointerCapture(event.pointerId); } catch (e) {}
+      setDir(buttonDir);
+    });
+
+    function release() {
+      if (dir === buttonDir) setDir(null);
+    }
+
+    button.addEventListener("pointerup", release);
+    button.addEventListener("pointercancel", release);
+    button.addEventListener("lostpointercapture", release);
+  });
+
+  var keyMap = {
+    w: "f", arrowup: "f",
+    s: "b", arrowdown: "b",
+    a: "l", arrowleft: "l",
+    d: "r", arrowright: "r"
+  };
+
+  document.addEventListener("keydown", function (event) {
+    var key = event.key.toLowerCase();
+
+    if (key === " " || key === "escape") {
+      event.preventDefault();
+      setDir(null);
+      return;
+    }
+
+    var next = keyMap[key];
+    if (!next) return;
+
+    event.preventDefault();
+    setDir(next);
+  });
+
+  document.addEventListener("keyup", function (event) {
+    var next = keyMap[event.key.toLowerCase()];
+    if (next && dir === next) setDir(null);
+  });
+
+  speedEl.addEventListener("input", function () {
+    speedValue.textContent = speedEl.value;
+    send();
+  });
+  speedValue.textContent = speedEl.value;
+
+  window.addEventListener("blur", function () {
+    setDir(null);
+  });
+
+  document.addEventListener("visibilitychange", function () {
+    if (document.hidden) {
+      setDir(null);
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send("0,0");
+    }
+  });
+
+  window.addEventListener("pagehide", function () {
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send("0,0");
+  });
+
+  document.addEventListener("contextmenu", function (event) {
+    if (event.target.closest(".pad")) event.preventDefault();
+  });
+
+  // Heartbeat: keeps the car's 500 ms safety timeout happy while the
+  // page is open. When idle this sends "0,0".
+  setInterval(send, 100);
+
+  connect();
+})();
+</script>
+</body>
+</html>

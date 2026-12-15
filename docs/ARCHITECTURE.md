@@ -135,7 +135,7 @@ Implementation notes:
 class Mpu {
     Mpu(int sda_pin, int scl_pin, int addr);
     bool init();       // wake, configure, self-level (~0.5 s)
-    void update();     // one filtered sample
+    bool update();     // one filtered sample; false if read failed
     float pitch() const;   // forward/back tilt, degrees
     float roll() const;    // left/right tilt, degrees
 };
@@ -174,7 +174,8 @@ simple and the packet tiny.
 
 Every `SEND_INTERVAL_MS` (20 ms → 50 Hz):
 
-1. `mpu.update()` — fresh filtered pitch/roll.
+1. `mpu.update()` — fresh filtered pitch/roll. If the I2C read fails, the
+   hand sends `0/0` for that packet instead of reusing stale angles.
 2. Convert angle to a speed percentage:
 
 ```
@@ -200,8 +201,9 @@ right = clamp(throttle - steer, -100, 100)
 
 4. Fill in `magic`, `seq`, and `esp_now_send()`.
 
-Signs of pitch/roll depend on MPU mounting; they are corrected in this
-mapping, not in the driver.
+Signs of pitch/roll depend on MPU mounting; they are corrected with
+`PITCH_SIGN` / `ROLL_SIGN` in `hand/main/config.hpp`, not by editing the
+mapping math.
 
 ## 7. Car runtime design
 
@@ -209,7 +211,7 @@ mapping, not in the driver.
 
 1. Initialize drivers: motors, ultrasonic, IR, LCD.
 2. Initialize `Link` (WiFi AP+STA, channel 6, ESP-NOW receiver, callback).
-3. Initialize `WebServer` (HTTP + WebSocket, serves `/` and status).
+3. Initialize `WebServer` (HTTP + WebSocket, serves `/` and `/ws`).
 4. Start in **Optical** mode; show it on the LCD.
 
 ### Main loop
@@ -221,6 +223,10 @@ loop every ~20 ms:
         next mode
         update LCD
 
+    if button held:
+        stop motors
+        continue
+
     switch mode:
         optical -> autonomous update
         hand    -> apply latest CarMsg (stop on 500 ms silence)
@@ -230,8 +236,9 @@ loop every ~20 ms:
     vTaskDelay(20 ms)
 ```
 
-The loop is the **only place** that calls `motor.set_speed()`. The ESP-NOW
-callback and HTTP handlers only store the latest command and timestamp.
+The loop is the **only place** that calls `motor.set_speed()`, through the
+active mode class. The ESP-NOW callback and HTTP handlers only store the
+latest command and timestamp.
 
 ### Mode behaviour
 
@@ -278,14 +285,29 @@ stop. This protects against glove power loss or out-of-range.
 
 **Web**
 
-Browser sends commands over WebSocket (buttons: forward/back/left/right,
-speed slider, stop). Same timeout rule applies if the browser disappears.
+The embedded page opens a WebSocket to `/ws` and sends text commands
+`left,right`:
+
+```
+"60,60"    forward at 60 %
+"-60,60"   spin left
+"0,0"      stop
+```
+
+The page sends a heartbeat 10 times per second even when idle, so the same
+500 ms safety timeout also works for the browser. If the phone sleeps, the
+page closes, or WiFi drops, the car stops.
+
+The page uses hold-to-drive buttons, a speed slider, arrow/WASD keys on a
+desktop, and a stop button. It lives in `web/index.html` and is embedded
+into the firmware by `EMBED_FILES`, so no internet or file system is needed.
 
 ### Mode switching
 
-A single button on GPIO 4 cycles **Optical → Hand → Web → Optical**.
-Debounce is 200 ms. Switching modes always stops the motors first, so no
-stale command survives a switch. The LCD shows the mode on line 1 and live
+A single button on GPIO 4 cycles **Optical → Hand → Web → Optical**. A short
+press is debounced by 200 ms. Switching modes always stops the motors first,
+so no stale command survives a switch. Holding the button keeps the motors
+stopped until it is released. The LCD shows the mode on line 1 and live
 status on line 2 (distance / link state / IP).
 
 ## 8. Network architecture
@@ -301,24 +323,62 @@ status on line 2 (distance / link state / IP).
 
 - `WIFI_MODE_STA`, started but never connected.
 - Explicit `esp_wifi_set_channel(6)` so it transmits on the car's channel.
-- Peer = car's **STA MAC** (not the AP MAC). The car prints its STA MAC at
-  boot; it is copied into `hand/main/config.hpp` as `CAR_MAC`.
+- Default target: **broadcast** (`FF:FF:FF:FF:FF:FF`). The hand adds it as a
+  peer (ESP-NOW requires the broadcast address in the peer list) and sends
+  without knowing the car's address, so the link works with zero configuration.
+- Optional targeted mode: set `CAR_MAC` to the car's **STA MAC** (printed at
+  boot). The hand then adds it as a unicast peer instead.
+
+### Link API
+
+```cpp
+// car/main/net/link/link.hpp
+class Link {
+public:
+    bool init();
+    bool read(CarMsg* out);       // true if a new valid packet arrived
+    bool connected() const;       // packet within LINK_TIMEOUT_MS
+    const uint8_t* sta_mac() const;
+};
+
+// hand/main/net/link/link.hpp
+class Link {
+public:
+    bool init(const uint8_t car_mac[6], uint8_t channel);
+    bool send(const CarMsg& msg);
+};
+
+// car/main/net/web_server/web_server.hpp
+class WebServer {
+public:
+    bool init();                     // HTTP :80 + WebSocket /ws
+    bool read(int* left, int* right); // newest browser command
+    bool connected() const;          // command within LINK_TIMEOUT_MS
+};
+```
 
 ### Callback discipline
 
 The ESP-NOW receive callback runs in the WiFi task:
 
 ```cpp
-void on_recv(...) {
+void Link::on_recv(const esp_now_recv_info_t*, const uint8_t* data, int len) {
     if (len != sizeof(CarMsg)) return;
+
+    CarMsg msg;
+    std::memcpy(&msg, data, sizeof(msg));
     if (msg.magic != CAR_MSG_MAGIC) return;
-    g_latest = msg;
-    g_last_packet_ms = xTaskGetTickCount();
+
+    latest_ = msg;
+    has_new_ = true;
+    last_packet_ticks_ = xTaskGetTickCount();
 }
 ```
 
-No hardware calls, no blocking. A file-private `Link*` pointer bridges the
-C callback into the C++ class.
+No hardware calls, no blocking. The callback has no `this` pointer, so it
+stores into static members of the single `Link` object; `read()` copies the
+packet and clears the flag. At 50 packets/s a lost duplicate is harmless —
+the 500 ms timeout is the real safety net.
 
 Deep dive: [`esp-now-link.md`](esp-now-link.md).
 
@@ -343,6 +403,9 @@ All magic numbers live in each board's `config.hpp`.
 | `BUTTON_DEBOUNCE_MS` | 200 | mode button |
 | `LCD_I2C_ADDR` | 0x27 | try 0x3F if blank |
 | `IR_DETECTED_LEVEL` | 0 | active LOW module |
+| `WIFI_AP_SSID` | `Car-01` | web-mode access point |
+| `WIFI_AP_PASSWORD` | `12345678` | WPA2 (>= 8 chars) |
+| `WIFI_CHANNEL` | 6 | must match the hand |
 
 ### Hand
 
@@ -352,6 +415,10 @@ All magic numbers live in each board's `config.hpp`.
 | `MAX_TILT_DEG` | 45 | full speed angle |
 | `SEND_INTERVAL_MS` | 20 | 50 Hz packets |
 | `MPU6050_ADDR` | 0x68 | GY-521 default |
+| `WIFI_CHANNEL` | 6 | must match the car |
+| `CAR_MAC` | broadcast | unicast MAC optional |
+| `PITCH_SIGN` | 1.0 | flip if forward/back is inverted |
+| `ROLL_SIGN` | 1.0 | flip if left/right is inverted |
 
 ## 10. Design decisions
 
@@ -366,6 +433,7 @@ All magic numbers live in each board's `config.hpp`.
 | Class per driver | Each sensor is reusable/testable; two motors/sensors are just two objects |
 | Own LCD driver | No external component dependency; PCF8574 mapping is fixed and understood |
 | IR as front bumper | Catches very close objects the ultrasonic sensors can miss; short range by nature |
+| Broadcast ESP-NOW by default | Works with zero MAC configuration; switch `CAR_MAC` to the car's STA MAC for a targeted link |
 | Separate IDF projects | Each board builds, flashes, and fails independently |
 
 ## 11. Build and deployment
@@ -375,22 +443,29 @@ cd car  && idf.py set-target esp32 && idf.py build flash monitor
 cd hand && idf.py set-target esp32 && idf.py build flash monitor
 ```
 
-Two USB ports, two monitors. Requires ESP-IDF v5.x. See the README for the
-first-start MAC address step.
+Two USB ports, two monitors. Requires ESP-IDF **v5.3 or newer** (tested with
+v6.1). The link uses `esp_now_recv_info_t`; the car also needs the split
+`esp_driver_gpio` / `esp_driver_ledc` components and the legacy I2C driver.
+WebSocket support is enabled by `CONFIG_HTTPD_WS_SUPPORT=y` in
+`car/sdkconfig.defaults`. See the README for the first-start setup.
 
 ## 12. Status
 
 | Area | State |
 |---|---|
-| Drivers (car + hand) | implemented, not yet compiled on hardware |
+| Drivers (car + hand) | implemented |
 | `protocol.hpp` | implemented |
 | `docs/` | pinout, link, architecture |
-| `net/link` | empty |
-| `net/web_server` | empty |
+| `net/link` | implemented and wired into both mains |
+| `net/web_server` | implemented (HTTP + WebSocket) |
 | `modes/optical` | implemented (proportional + escape) |
-| `modes/hand`, `modes/web` | empty |
-| `main.cpp` | car done (optical + placeholders), hand empty |
-| `web/index.html` | empty |
+| `modes/hand` | implemented (speeds + 500 ms timeout) |
+| `modes/web` | implemented (speeds + 500 ms timeout) |
+| `main.cpp` | implemented on both boards |
+| `web/index.html` | implemented, embedded in the binary |
+| Build | car and hand compile for `esp32` |
+| Hardware test | not run yet |
 
-Next steps: link (both boards) → temporary test mains → hand mode →
-web mode → mode button and final LCD integration.
+Next step: flash both boards and verify motors, sensors, mode button, glove
+direction signs, and the WiFi/web link on real hardware. The firmware builds
+cleanly, but no motor or sensor has been exercised in this environment.

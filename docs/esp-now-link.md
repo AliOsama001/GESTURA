@@ -38,19 +38,23 @@ times per second; the car receives the latest one and drives the motors.
    - STA interface -> the interface ESP-NOW uses.
 3. Start the SoftAP on a **fixed channel** (for example channel 6).
 4. Call `esp_now_init()` and register the receive callback.
-5. Optionally add the glove's MAC address as a peer.
+5. No peer entry is needed to receive: ESP-NOW delivers frames from any
+   sender on the channel. The callback filters by packet length and magic.
 
 ### Hand (sender)
 
 1. Initialize NVS and the network stack.
 2. Start WiFi in **STA mode**. It never connects to any router.
 3. Call `esp_wifi_set_channel(6, ...)` — this **must equal** the car's channel.
-4. Call `esp_now_init()` and add the car as a peer
-   (`esp_now_add_peer(car_mac, channel 6)`).
+4. Call `esp_now_init()`, then add the target as a peer with
+   `esp_now_add_peer`. ESP-NOW requires this even for the **broadcast**
+   address (`FF:FF:FF:FF:FF:FF`); it is not added automatically.
 5. Main loop:
    - `mpu.update()`
    - map pitch/roll to `left` / `right` speeds
    - `esp_now_send(car_mac, &msg, sizeof(CarMsg))` every 20 ms.
+6. Hold the glove still for ~0.5 s after power-up: the MPU driver uses that
+   pose as neutral (flat hand = stop).
 
 ## Two gotchas that stop packets
 
@@ -63,15 +67,21 @@ If the channels differ, packets are silently lost — no error is reported.
 ### 2. ESP-NOW uses the STA MAC, not the AP MAC
 
 The car's AP interface and STA interface have **different MAC addresses**.
-ESP-NOW operates on the STA interface, so the hand must target the car's
-**STA** MAC.
+ESP-NOW operates on the STA interface, so a **unicast** hand must target the
+car's **STA** MAC (not the AP MAC).
 
-Get it on the car with:
+The hand defaults to the broadcast address (`FF:FF:FF:FF:FF:FF`), so this is
+optional — the link works without configuring anything. For a targeted link:
+
+1. Read the car's STA MAC from its serial log at boot.
+2. Put it in `hand/main/config.hpp` as `CAR_MAC`.
+3. Flash the hand.
+
+The car prints its MAC with:
 
 ```cpp
 uint8_t mac[6];
 esp_wifi_get_mac(WIFI_IF_STA, mac);
-// print it at boot, then copy into hand/main/config.hpp as CAR_MAC
 ```
 
 ## The receive callback rule
@@ -116,10 +126,10 @@ firmware.
 ```cpp
 class Link {
 public:
-    bool init();                 // NVS, WiFi AP+STA, ESP-NOW, callback
-    bool read(CarMsg* out);      // true if a new packet arrived
-    bool connected();            // packet within LINK_TIMEOUT_MS
-    const uint8_t* sta_mac();    // print the MAC at boot
+    bool init();                    // NVS, WiFi AP+STA, ESP-NOW, callback
+    bool read(CarMsg* out);         // true if a new packet arrived
+    bool connected() const;         // packet within LINK_TIMEOUT_MS
+    const uint8_t* sta_mac() const; // print the MAC at boot
 private:
     ...
 };
@@ -135,19 +145,31 @@ public:
 };
 ```
 
-Both `.cpp` files keep one file-private pointer to the class instance so
-the C-style ESP-NOW callback can forward into the C++ class:
+The receive callback is a `static` member function, so it has no `this`
+pointer. The receiver keeps the newest packet and timestamp in static members
+of the single `Link` object:
 
 ```cpp
-static Link* g_link = nullptr;   // set in init()
+static CarMsg latest_;
+static volatile bool has_new_;
+static bool ever_received_;
+static uint32_t last_packet_ticks_;
 ```
 
-## New config constants
+`read()` copies `latest_` and clears the flag. The callback never touches
+motors, the LCD, or anything that can block.
 
-| Board | `config.hpp` additions |
+The sender checks its target: it always adds `CAR_MAC` with
+`esp_now_add_peer` (a broadcast address must be added explicitly), but treats
+`ESP_ERR_ESPNOW_EXIST` as success. Both boards use `esp_now_recv_info_t`,
+which requires **ESP-IDF v5.3 or newer**.
+
+## Config constants
+
+| Board | `config.hpp` values |
 |---|---|
-| car | `WIFI_AP_SSID`, `WIFI_AP_PASSWORD`, `WIFI_CHANNEL = 6` |
-| hand | `CAR_MAC = { 0x.., 0x.., 0x.., 0x.., 0x.., 0x.. }`, `WIFI_CHANNEL = 6` |
+| car | `WIFI_AP_SSID = "Car-01"`, `WIFI_AP_PASSWORD = "12345678"`, `WIFI_CHANNEL = 6` |
+| hand | `CAR_MAC = { 0xFF, ... }` (broadcast by default), `WIFI_CHANNEL = 6` |
 
 ## How the link fits the three modes
 
@@ -163,10 +185,18 @@ WiFi; the mode only decides which input is allowed to drive the motors.
 The `seq` field in `CarMsg` is not used for control. It exists only to
 observe packet loss while debugging.
 
-## Suggested implementation order
+## Implementation status and test plan
 
-1. Write both `link` classes.
-2. Car: temporary `main.cpp` that prints the STA MAC and logs received packets.
-3. Hand: temporary `main.cpp` that sends dummy `left`/`right` values every 20 ms.
-4. Prove packets arrive (LCD or serial log) before connecting motors.
-5. Then connect MPU angles -> speeds -> motors.
+1. ~~Write both `link` classes.~~ **done**
+2. ~~Wire the car receiver into `main.cpp` and log received packets.~~ **done**
+3. ~~Write the hand main: read MPU, map angles, send 50 packets/s.~~ **done**
+4. ~~Add hand mode on the car (`Link::read()` + 500 ms timeout).~~ **done**
+5. Next: flash both boards and hold the glove still at power-up.
+6. Verify the serial log shows the hand's pitch/roll and changing `L`/`R`
+   values, and that the car's motors follow in **HAND** mode.
+7. If a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
+   `hand/main/config.hpp` instead of changing the mapping code.
+
+Both mains now initialize the link. The car sends nothing back, and the web
+server runs all the time on the same radio; only the selected mode is allowed
+to drive the motors. Nothing has been tested on real hardware yet.

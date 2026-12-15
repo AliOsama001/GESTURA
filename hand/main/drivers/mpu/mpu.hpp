@@ -9,7 +9,7 @@
 //   if (!mpu.init()) { ... }     // hold the hand still during init (~0.5 s)
 //
 //   every SEND_INTERVAL_MS:
-//       mpu.update();
+//       if (!mpu.update()) { /* read failed */ }
 //       float pitch = mpu.pitch();   // forward/back tilt, degrees
 //       float roll  = mpu.roll();    // left/right tilt, degrees
 //
@@ -24,7 +24,9 @@ public:
     bool init();
 
     // Read one sample and update the filtered angles.
-    void update();
+    // Returns false if the sensor did not answer; the angles keep
+    // their previous values in that case.
+    bool update();
 
     float pitch() const;
     float roll() const;
