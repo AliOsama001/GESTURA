@@ -5,22 +5,25 @@
 // =====================================================
 
 // ---- L298N motor driver (left pair / right pair) ----
-constexpr int PIN_MOTOR_L_EN  = 25;   // ENA (PWM)
-constexpr int PIN_MOTOR_L_IN1 = 26;
-constexpr int PIN_MOTOR_L_IN2 = 27;
-constexpr int PIN_MOTOR_R_EN  = 32;   // ENB (PWM)
-constexpr int PIN_MOTOR_R_IN1 = 33;
-constexpr int PIN_MOTOR_R_IN2 = 14;
+// All six motor pins are on the LEFT header of the DevKit V1
+// (the EN/VIN side, USB connector at the bottom).
+constexpr int PIN_MOTOR_L_EN  = 32;   // ENB  (PWM)
+constexpr int PIN_MOTOR_L_IN1 = 33;   // 
+constexpr int PIN_MOTOR_L_IN2 = 25;   // 
+constexpr int PIN_MOTOR_R_EN  = 14;   // ENA (PWM)
+constexpr int PIN_MOTOR_R_IN1 = 27;
+constexpr int PIN_MOTOR_R_IN2 = 26;
 
 // ---- Ultrasonic HC-SR04: front-left + front-right, angled outward ----
+// All sensor pins are on the RIGHT header (the 3V3/D23 side).
 // (ECHO needs 5V -> 3.3V divider)
-constexpr int PIN_US_LEFT_TRIG  = 5;
-constexpr int PIN_US_LEFT_ECHO  = 34;
+constexpr int PIN_US_LEFT_TRIG  = 19;
+constexpr int PIN_US_LEFT_ECHO  = 16;
 constexpr int PIN_US_RIGHT_TRIG = 18;
-constexpr int PIN_US_RIGHT_ECHO = 35;
+constexpr int PIN_US_RIGHT_ECHO = 17;
 
 // ---- IR sensor: front center, very short range "bumper" ----
-constexpr int PIN_IR_FRONT = 36;
+constexpr int PIN_IR_FRONT = 23;
 constexpr int IR_DETECTED_LEVEL = 0;   // most modules go LOW on detection
 
 // ---- LCD 16x2 over I2C (0x3F if 0x27 shows nothing) ----
@@ -31,7 +34,7 @@ constexpr int LCD_COLS = 16;
 constexpr int LCD_ROWS = 2;
 
 // ---- Mode button (to GND, internal pull-up) ----
-constexpr int PIN_MODE_BUTTON = 4;
+constexpr int PIN_MODE_BUTTON = 13;
 
 // ---- WiFi AP (web mode) + ESP-NOW ----
 constexpr char WIFI_AP_SSID[] = "Car-01";

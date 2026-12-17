@@ -11,23 +11,28 @@ Rules that always apply:
 
 ## Car board (ESP32 #1)
 
-| GPIO | Function | Notes |
-|---:|---|---|
-| 25 | L298N **ENA** (left PWM) | remove the ENA jumper |
-| 26 | L298N **IN1** (left) | |
-| 27 | L298N **IN2** (left) | |
-| 32 | L298N **ENB** (right PWM) | remove the ENB jumper |
-| 33 | L298N **IN3** (right) | |
-| 14 | L298N **IN4** (right) | |
-| 5 | Ultrasonic **left TRIG** | |
-| 34 | Ultrasonic **left ECHO** | input-only, needs divider |
-| 18 | Ultrasonic **right TRIG** | |
-| 35 | Ultrasonic **right ECHO** | input-only, needs divider |
-| 36 | IR sensor **OUT** | input-only, front bumper |
-| 21 | LCD **SDA** | I2C |
-| 22 | LCD **SCL** | I2C |
-| 4 | Mode button | to GND, internal pull-up |
-| GND | common ground | L298N, sensors, LCD, battery |
+Header sides are as seen from the top with the USB connector at the bottom:
+**left** is the `EN`/`VIN` header, **right** is the `3V3`/`D23` header.
+The motor driver and mode button use the left header; the ultrasonic and IR
+sensors and the LCD use the right header.
+
+| GPIO | Header | Function | Notes |
+|---:|---|---|---|
+| 32 | left | L298N **ENB** (left PWM) | remove the ENB jumper |
+| 33 | left | L298N **left IN1** | |
+| 25 | left | L298N **left IN2** | |
+| 14 | left | L298N **ENA** (right PWM) | remove the ENA jumper |
+| 27 | left | L298N **right IN1** | |
+| 26 | left | L298N **right IN2** | |
+| 19 | right | Ultrasonic **left TRIG** | |
+| 16 | right | Ultrasonic **left ECHO** | needs divider |
+| 18 | right | Ultrasonic **right TRIG** | |
+| 17 | right | Ultrasonic **right ECHO** | needs divider |
+| 23 | right | IR sensor **OUT** | front bumper |
+| 21 | right | LCD **SDA** | I2C |
+| 22 | right | LCD **SCL** | I2C |
+| 13 | left | Mode button | to GND, internal pull-up |
+| GND | — | common ground | L298N, sensors, LCD, battery |
 
 Firmware constants: `car/main/config.hpp`.
 
@@ -38,10 +43,13 @@ Firmware constants: `car/main/config.hpp`.
 - The 5 V output of the L298N can power the ESP32 **only** if the battery is
   at least ~7.4 V. Otherwise power the ESP32 separately.
 - Remove the **ENA and ENB jumpers**: the ESP32 drives those pins with PWM.
+- Signal names follow `config.hpp`: the left side uses **ENB** with `L_IN1` /
+  `L_IN2`, the right side uses **ENA** with `R_IN1` / `R_IN2`. On the L298N,
+  ENB pairs with **IN3/IN4** and ENA pairs with **IN1/IN2**.
 - Left channel: both left motors wired in parallel. Right channel: both right
   motors in parallel.
-- If one side spins the wrong way, swap that side's two motor wires (or its
-  IN1/IN2 order in `main.cpp`).
+- If one side spins the wrong way, swap that side's two motor wires (or swap
+  its IN1/IN2 pins in `config.hpp`).
 
 ### Ultrasonic HC-SR04 (x2)
 
@@ -50,7 +58,7 @@ Firmware constants: `car/main/config.hpp`.
 - ECHO is a **5 V output**. Use a divider before the ESP32:
 
 ```
-HC-SR04 ECHO ──[ 1 kΩ ]──┬── ESP32 GPIO 34 / 35
+HC-SR04 ECHO ──[ 1 kΩ ]──┬── ESP32 GPIO 16 / 17
                           │
                        [ 2 kΩ ]
                           │
@@ -65,7 +73,9 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 
 ### IR sensor
 
-- VCC 3.3 V (or 5 V if the module requires it), GND, OUT to GPIO 36.
+- VCC 3.3 V (or 5 V if the module requires it), GND, OUT to GPIO 23.
+- If you power the module from 5 V, its OUT can also be 5 V: add a divider
+  like the ultrasonic ECHO one before GPIO 23.
 - The default config expects **active LOW** (`IR_DETECTED_LEVEL = 0`).
   If your module does the opposite, change that constant.
 - Mounted at the **front center**, a few cm above the floor.
@@ -83,7 +93,7 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 
 ### Mode button
 
-- One side to **GPIO 4**, the other to **GND**.
+- One side to **GPIO 13**, the other to **GND**.
 - Internal pull-up is enabled in firmware; a short press cycles the mode.
 
 ## Hand board (ESP32 #2)
