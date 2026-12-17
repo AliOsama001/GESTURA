@@ -51,10 +51,10 @@ class WebServer:
 
     def init(self):
         try:
-            with open('index.html', 'rb') as f:
+            with open('web/index.html', 'rb') as f:
                 self.html = f.read()
         except OSError as exc:
-            print('web: could not read index.html:', exc)
+            print('web: could not read web/index.html:', exc)
             self.html = b'<html><body>index.html missing</body></html>'
 
         try:

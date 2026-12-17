@@ -25,8 +25,8 @@ times per second; the car receives the latest one and drives the motors.
 
 | Board | File | Role |
 |---|---|---|
-| Car (ESP32 #1) | `car/link.py` | ESP-NOW **receiver** + WiFi AP for the web page |
-| Hand (ESP32 #2) | `hand/link.py` | ESP-NOW **sender** |
+| Car (ESP32 #1) | `car/main/net/link/link.py` | ESP-NOW **receiver** + WiFi AP for the web page |
+| Hand (ESP32 #2) | `hand/main/net/link/link.py` | ESP-NOW **sender** |
 
 ## Boot sequence
 
@@ -84,9 +84,9 @@ so this is optional — the link works without configuring anything. For a
 targeted link:
 
 1. Read the car's STA MAC from its serial output at boot.
-2. Put it in `hand/config.py` as `CAR_MAC` (a 6-byte value), for example:
+2. Put it in `hand/main/config.py` as `CAR_MAC` (a 6-byte value), for example:
    `CAR_MAC = bytes([0x24, 0x6F, 0x28, 0xAA, 0xBB, 0xCC])`.
-3. Upload `hand/config.py` to the board and reset it.
+3. Upload `hand/main/config.py` to the board and reset it.
 
 The car prints its MAC with:
 
@@ -136,7 +136,7 @@ out of range, or crashed firmware.
 
 ## What the link files contain
 
-### `car/link.py` — receiver
+### `car/main/net/link/link.py` — receiver
 
 ```python
 class Link:
@@ -145,7 +145,7 @@ class Link:
     def connected(self):            # packet within LINK_TIMEOUT_MS
 ```
 
-### `hand/link.py` — sender
+### `hand/main/net/link/link.py` — sender
 
 ```python
 class Link:
@@ -160,7 +160,7 @@ an `ESP_ERR_ESPNOW_EXIST` error from `add_peer()` as success.
 
 ## Message format
 
-`car/protocol.py` and `hand/protocol.py` are identical copies:
+`car/main/protocol.py` and `hand/main/protocol.py` are identical copies:
 
 ```python
 CAR_MSG_MAGIC = 0xC5
@@ -184,10 +184,10 @@ Four bytes on the wire, same layout as the previous C++ `CarMsg`:
 
 ## Config constants
 
-| Board | `config.py` values |
+| Board | Config file and values |
 |---|---|
-| car | `WIFI_AP_SSID = "Car-01"`, `WIFI_AP_PASSWORD = "12345678"`, `WIFI_CHANNEL = 6` |
-| hand | `CAR_MAC = b'\xff' * 6` (broadcast by default), `WIFI_CHANNEL = 6` |
+| car | `car/main/config.py`: `WIFI_AP_SSID = "Car-01"`, `WIFI_AP_PASSWORD = "12345678"`, `WIFI_CHANNEL = 6` |
+| hand | `hand/main/config.py`: `CAR_MAC = b'\xff' * 6` (broadcast by default), `WIFI_CHANNEL = 6` |
 
 ## How the link fits the three modes
 
@@ -213,7 +213,7 @@ observe packet loss while debugging.
 6. Verify the serial log shows the hand's pitch/roll and changing `L`/`R`
    values, and that the car's motors follow in **HAND** mode.
 7. If a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
-   `hand/config.py` instead of changing the mapping code.
+   `hand/main/config.py` instead of changing the mapping code.
 
 Both mains initialize the link. The car sends nothing back, and the web
 server runs on the same radio; only the selected mode is allowed to drive the

@@ -39,27 +39,37 @@ Pin map and wiring details: [`docs/pinout.md`](docs/pinout.md).
 
 ```
 Car/
-├── car/                       ESP32 #1 — car firmware (MicroPython)
-│   ├── main.py                entry point, boot, button, mode switching
-│   ├── config.py              all pins and constants
-│   ├── protocol.py            ESP-NOW message (same file in hand/)
-│   ├── motors.py              L298N: Motor class (-100..100 %)
-│   ├── ultrasonic.py          HC-SR04: Ultrasonic class
-│   ├── ir.py                  IR bumper: IrSensor class
-│   ├── lcd.py                 16x2 I2C: Lcd class
-│   ├── mode_optical.py        obstacle avoidance
-│   ├── mode_hand.py           ESP-NOW commands -> motors
-│   ├── mode_web.py            browser commands -> motors
-│   ├── link.py                WiFi AP + ESP-NOW receiver
-│   ├── web_server.py          HTTP + WebSocket server
-│   └── index.html             control page (loaded from the device filesystem)
+├── car/
+│   └── main/                  ESP32 #1 — car firmware (MicroPython)
+│       ├── main.py            entry point, boot, button, mode switching
+│       ├── config.py          all pins and constants
+│       ├── protocol.py        ESP-NOW message (same as hand/main/protocol.py)
+│       ├── drivers/
+│       │   ├── ir/ir.py       IR bumper: IrSensor class
+│       │   ├── lcd/lcd.py     16x2 I2C: Lcd class
+│       │   ├── motors/
+│       │   │   └── motors.py  L298N: Motor class (-100..100 %)
+│       │   └── ultrasonic/
+│       │       └── ultrasonic.py  HC-SR04: Ultrasonic class
+│       ├── modes/
+│       │   ├── hand/mode_hand.py      ESP-NOW commands -> motors
+│       │   ├── optical/mode_optical.py  obstacle avoidance
+│       │   └── web/mode_web.py        browser commands -> motors
+│       ├── net/
+│       │   ├── link/link.py           WiFi AP + ESP-NOW receiver
+│       │   └── web_server/web_server.py  HTTP + WebSocket server
+│       └── web/
+│           └── index.html     control page (loaded from the device filesystem)
 │
-├── hand/                      ESP32 #2 — glove firmware (MicroPython)
-│   ├── main.py                read MPU, map angles, send ESP-NOW
-│   ├── config.py              pins, deadzone, send rate, CAR_MAC
-│   ├── protocol.py            same CarMsg as the car
-│   ├── mpu.py                 MPU6050 angle driver
-│   └── link.py                ESP-NOW sender
+├── hand/
+│   └── main/                  ESP32 #2 — glove firmware (MicroPython)
+│       ├── main.py            read MPU, map angles, send ESP-NOW
+│       ├── config.py          pins, deadzone, send rate, CAR_MAC
+│       ├── protocol.py        same CarMsg as the car
+│       ├── drivers/
+│       │   └── mpu/mpu.py     MPU6050 angle driver
+│       └── net/
+│           └── link/link.py   ESP-NOW sender
 │
 ├── docs/
 │   ├── pinout.md              wiring tables
@@ -68,6 +78,11 @@ Car/
 │
 └── README.md
 ```
+
+The firmware tree mirrors the original C++ project (`car/main/...`,
+`hand/main/...`). Each folder is a MicroPython package (the source includes
+empty `__init__.py` files), and the contents of each `main/` folder are copied
+to the corresponding board's root so `/main.py` runs at boot.
 
 ## Flash MicroPython and upload the firmware
 
@@ -78,8 +93,8 @@ Requirements:
   channel configuration in AP mode, which the ESP-NOW link relies on.
   Download the generic ESP32 firmware from
   <https://micropython.org/download/ESP32_GENERIC/>.
-- `esptool` for the initial MicroPython install, and `mpremote` to copy the
-  `.py` files and `index.html` onto the boards:
+- `esptool` for the initial MicroPython install, and `mpremote` (recent
+  version, supporting `cp -r`) to copy the firmware folders onto the boards:
   `pip install esptool mpremote`.
 
 ### 1. Install MicroPython (once per board)
@@ -98,24 +113,22 @@ esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
 ### 2. Copy the project files
 
 No build step is needed: MicroPython runs `main.py` automatically at boot.
+Copy the contents of each `main/` folder to the board root, preserving the
+package directories (`drivers/`, `modes/`, `net/`, `web/`). If a board still
+has the old flat layout, remove the old loose `.py`/`index.html` files or
+erase flash first.
 
 Car board:
 
 ```bash
-cd car
-for f in *.py index.html; do
-  mpremote connect /dev/ttyUSB0 cp "$f" :
-done
+mpremote connect /dev/ttyUSB0 cp -r car/main/* :
 mpremote connect /dev/ttyUSB0 reset
 ```
 
 Hand board:
 
 ```bash
-cd hand
-for f in *.py; do
-  mpremote connect /dev/ttyUSB1 cp "$f" :
-done
+mpremote connect /dev/ttyUSB1 cp -r hand/main/* :
 mpremote connect /dev/ttyUSB1 reset
 ```
 
@@ -130,11 +143,12 @@ group). To edit a file on the board, connect with `mpremote connect
    `Car-01`.
 2. The hand ships with `CAR_MAC` set to the ESP-NOW **broadcast** address, so
    the radio link works without any configuration. For a targeted (unicast)
-   link, copy the car's STA MAC into `hand/config.py` and upload the hand files
-   again.
+   link, copy the car's STA MAC into `hand/main/config.py` and upload the hand
+   files again.
 3. Upload the hand firmware. **Hold the glove still for about half a second**
    at power-up: the MPU driver learns that pose as "flat".
-4. Keep both boards on the same WiFi channel (channel 6, set in `config.py`).
+4. Keep both boards on the same WiFi channel (channel 6, set in both
+   `car/main/config.py` and `hand/main/config.py`).
 
 More details: [`docs/esp-now-link.md`](docs/esp-now-link.md).
 
@@ -151,7 +165,7 @@ steering between obstacles. The LCD shows `MODE: OPTICAL`.
 2. Short-press the car button once: the LCD shows `MODE: HAND`.
 3. Tilt forward/back to drive, tilt left/right to steer. Flat hand = stop.
 4. If a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
-   `hand/config.py` and upload the file again.
+   `hand/main/config.py` and upload the file again.
 
 If no ESP-NOW packet arrives for 500 ms (glove off, out of range, empty
 battery), the car stops automatically.
@@ -176,19 +190,19 @@ to stop the motors immediately; release it to resume the selected mode.
 
 | Part | Status |
 |---|---|
-| Pin map / config | done (MicroPython `config.py`) |
-| ESP-NOW message format | done (`protocol.py`) |
-| Motor driver | done (`motors.py`) |
-| Ultrasonic driver | done (`ultrasonic.py`) |
-| IR driver | done (`ir.py`) |
-| LCD driver | done (`lcd.py`) |
-| MPU6050 driver | done (`mpu.py`) |
-| ESP-NOW link (both boards) | done (`link.py` on each board) |
-| Web server + page | done (HTTP + WebSocket, page in `car/index.html`) |
-| Optical mode | done (`mode_optical.py`) |
-| Hand mode | done (`mode_hand.py`, 500 ms timeout) |
-| Web mode | done (`mode_web.py`, 500 ms timeout) |
-| `main.py` | done on both boards |
+| Pin map / config | done (`car/main/config.py`, `hand/main/config.py`) |
+| ESP-NOW message format | done (`car/main/protocol.py`, `hand/main/protocol.py`) |
+| Motor driver | done (`car/main/drivers/motors/motors.py`) |
+| Ultrasonic driver | done (`car/main/drivers/ultrasonic/ultrasonic.py`) |
+| IR driver | done (`car/main/drivers/ir/ir.py`) |
+| LCD driver | done (`car/main/drivers/lcd/lcd.py`) |
+| MPU6050 driver | done (`hand/main/drivers/mpu/mpu.py`) |
+| ESP-NOW link (both boards) | done (`net/link/link.py` on each board) |
+| Web server + page | done (`car/main/net/web_server/web_server.py`, `car/main/web/index.html`) |
+| Optical mode | done (`car/main/modes/optical/mode_optical.py`) |
+| Hand mode | done (`car/main/modes/hand/mode_hand.py`, 500 ms timeout) |
+| Web mode | done (`car/main/modes/web/mode_web.py`, 500 ms timeout) |
+| `main.py` | done on both boards (`car/main/main.py`, `hand/main/main.py`) |
 | Hardware test | not run yet |
 
 ## Safety notes

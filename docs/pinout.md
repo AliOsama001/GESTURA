@@ -34,7 +34,7 @@ sensors and the LCD use the right header.
 | 13 | left | Mode button | to GND, internal pull-up |
 | GND | — | common ground | L298N, sensors, LCD, battery |
 
-Firmware constants: `car/config.py`.
+Firmware constants: `car/main/config.py`.
 
 ### L298N
 
@@ -109,7 +109,7 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 - Most GY-521 modules already have I2C pull-ups.
 - Mount the MPU rigidly to the glove. Its axis signs depend on orientation;
   if a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
-  `hand/config.py` (no need to edit the mapping code).
+  `hand/main/config.py` (no need to edit the mapping code).
 - Power the hand board from a small battery/power bank (USB) — it is wireless.
 - Hold the glove still during boot: the driver captures the neutral pose.
 
@@ -117,14 +117,14 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 
 | Setting | Value | Where |
 |---|---|---|
-| Car WiFi AP SSID | `Car-01` | `car/config.py` |
-| Car WiFi AP password | `12345678` | `car/config.py` |
+| Car WiFi AP SSID | `Car-01` | `car/main/config.py` |
+| Car WiFi AP password | `12345678` | `car/main/config.py` |
 | WiFi channel | `6` | both configs |
 | ESP-NOW rate | 50 packets/s | `SEND_INTERVAL_MS = 20` |
 | Link safety timeout | 500 ms | `LINK_TIMEOUT_MS` |
-| Hand target MAC | broadcast by default | `CAR_MAC` in `hand/config.py` |
+| Hand target MAC | broadcast by default | `CAR_MAC` in `hand/main/config.py` |
 
 The hand defaults to the broadcast address so the link works without copying
-anything. For a targeted link, set `CAR_MAC` in `hand/config.py` to the car's
+anything. For a targeted link, set `CAR_MAC` in `hand/main/config.py` to the car's
 **STA MAC** as a 6-byte value (the car prints it at boot). See
 [`esp-now-link.md`](esp-now-link.md).

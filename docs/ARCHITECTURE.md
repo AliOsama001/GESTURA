@@ -44,31 +44,43 @@ transmits.
 
 ## 3. Firmware layout
 
-Each board is a flat folder of MicroPython modules copied onto the board's
-filesystem. At boot MicroPython executes `main.py`; there is no compile step.
+Each board is a MicroPython package tree that mirrors the original
+C++/ESP-IDF layout (`car/main/...`, `hand/main/...`). The contents of each
+`main/` folder are copied to the board's filesystem root, so MicroPython
+executes `/main.py` at boot; there is no compile step. Every directory on the
+board contains an empty `__init__.py` to mark it as a package (omitted from
+the tree below).
 
 ```
 car/
-├── main.py              entry point: init, button, mode loop
-├── config.py            all pins + behaviour constants
-├── protocol.py          CarMsg pack/unpack (identical copy in hand/)
-├── motors.py            Motor class (one per side)
-├── ultrasonic.py        Ultrasonic class (one per sensor)
-├── ir.py                IrSensor class
-├── lcd.py               Lcd class (HD44780 over PCF8574)
-├── mode_optical.py      autonomous obstacle avoidance
-├── mode_hand.py         ESP-NOW drive
-├── mode_web.py          browser drive
-├── link.py              WiFi AP + ESP-NOW receiver
-├── web_server.py        HTTP + WebSocket server
-└── index.html           control page, read from the device filesystem
+└── main/
+    ├── main.py                    entry point: init, button, mode loop
+    ├── config.py                  all pins + behaviour constants
+    ├── protocol.py                CarMsg pack/unpack (identical copy in hand/)
+    ├── drivers/
+    │   ├── ir/ir.py               IrSensor class
+    │   ├── lcd/lcd.py             Lcd class (HD44780 over PCF8574)
+    │   ├── motors/motors.py       Motor class (one per side)
+    │   └── ultrasonic/ultrasonic.py  Ultrasonic class (one per sensor)
+    ├── modes/
+    │   ├── hand/mode_hand.py      ESP-NOW drive
+    │   ├── optical/mode_optical.py  autonomous obstacle avoidance
+    │   └── web/mode_web.py        browser drive
+    ├── net/
+    │   ├── link/link.py           WiFi AP + ESP-NOW receiver
+    │   └── web_server/web_server.py  HTTP + WebSocket server
+    └── web/
+        └── index.html             control page, read from the device filesystem
 
 hand/
-├── main.py              init, read MPU, map angles, send
-├── config.py            pins, deadzone, max tilt, send rate, CAR_MAC
-├── protocol.py          same CarMsg
-├── mpu.py               Mpu class (accelerometer angles)
-└── link.py              ESP-NOW sender
+└── main/
+    ├── main.py                    init, read MPU, map angles, send
+    ├── config.py                  pins, deadzone, max tilt, send rate, CAR_MAC
+    ├── protocol.py                same CarMsg
+    ├── drivers/
+    │   └── mpu/mpu.py             Mpu class (accelerometer angles)
+    └── net/
+        └── link/link.py           ESP-NOW sender
 ```
 
 **Layering rule:** drivers touch hardware, modes contain behaviour, net
@@ -82,26 +94,26 @@ Each hardware unit is a class so it can be instantiated, tested, and reused.
 ### Car
 
 ```python
-# motors.py
+# drivers/motors/motors.py
 class Motor:
     def __init__(self, en_pin, in1_pin, in2_pin): ...
     def init(self): ...
     def set_speed(self, percent):   # -100..100, 0 = stop
     def stop(self): ...
 
-# ultrasonic.py
+# drivers/ultrasonic/ultrasonic.py
 class Ultrasonic:
     def __init__(self, trig_pin, echo_pin): ...
     def init(self): ...
     def read_cm(self):              # -1 = no response, capped at 400 cm
 
-# ir.py
+# drivers/ir/ir.py
 class IrSensor:
     def __init__(self, pin): ...
     def init(self): ...
     def blocked(self):              # True = obstacle very close
 
-# lcd.py
+# drivers/lcd/lcd.py
 class Lcd:
     def __init__(self, sda_pin, scl_pin, addr): ...
     def init(self): ...
@@ -125,7 +137,7 @@ Implementation notes:
 ### Hand
 
 ```python
-# mpu.py
+# drivers/mpu/mpu.py
 class Mpu:
     def __init__(self, sda_pin, scl_pin, addr): ...
     def init(self):       # wake, configure, self-level (~0.5 s)
@@ -205,8 +217,8 @@ right = clamp(throttle - steer, -100, 100)
    ACK wait).
 
 Signs of pitch/roll depend on MPU mounting; they are corrected with
-`PITCH_SIGN` / `ROLL_SIGN` in `hand/config.py`, not by editing the mapping
-math.
+`PITCH_SIGN` / `ROLL_SIGN` in `hand/main/config.py`, not by editing the
+mapping math.
 
 ## 7. Car runtime design
 
@@ -295,7 +307,7 @@ keeping the newest one.
 
 **Web**
 
-The page at `index.html` opens a WebSocket to `/ws` and sends text commands
+The page at `web/index.html` opens a WebSocket to `/ws` and sends text commands
 `left,right`:
 
 ```
@@ -305,7 +317,7 @@ The page at `index.html` opens a WebSocket to `/ws` and sends text commands
 ```
 
 `WebServer` is a small non-blocking TCP server polled from the main loop.
-It serves `index.html` over HTTP, performs the RFC 6455 WebSocket handshake
+It serves `web/index.html` over HTTP, performs the RFC 6455 WebSocket handshake
 (`Sec-WebSocket-Accept` via SHA-1 + Base64), unmasks client frames, answers
 pings, and parses `left,right` text frames. It stores only the newest
 command and its timestamp.
@@ -315,8 +327,8 @@ The page sends a heartbeat 10 times per second even when idle, so the same
 page closes, or WiFi drops, the car stops.
 
 The page uses hold-to-drive buttons, a speed slider, arrow/WASD keys on a
-desktop, and a stop button. It lives in `car/index.html` on the device
-filesystem, so no internet is needed.
+desktop, and a stop button. It lives in `car/main/web/index.html` on the
+device filesystem, so no internet is needed.
 
 ### Mode switching
 
@@ -347,26 +359,26 @@ status on line 2 (distance / link state / IP).
   adds it as a peer (`e.add_peer`) because ESP-NOW requires destination peers
   to be registered, even for broadcast, and sends without knowing the car's
   address, so the link works with zero configuration.
-- Optional targeted mode: set `CAR_MAC` in `hand/config.py` to the car's
+- Optional targeted mode: set `CAR_MAC` in `hand/main/config.py` to the car's
   **STA MAC** (printed at boot). The hand then adds it as a unicast peer
   instead.
 
 ### Link API
 
 ```python
-# car/link.py
+# car/main/net/link/link.py
 class Link:
     def init(self):                  # WiFi AP+STA, ESP-NOW, prints STA MAC
     def read(self):                  # newest (left, right) or None
     def connected(self):             # packet within LINK_TIMEOUT_MS
     # sta_mac attribute holds the 6-byte STA MAC
 
-# hand/link.py
+# hand/main/net/link/link.py
 class Link:
     def init(self, car_mac, channel):   # STA + channel + peer registration
     def send(self, data):               # 4-byte packet over ESP-NOW
 
-# car/web_server.py
+# car/main/net/web_server/web_server.py
 class WebServer:
     def init(self):                     # HTTP :80 + WebSocket /ws
     def poll(self):                     # service connections (main loop)
@@ -455,7 +467,7 @@ All magic numbers live in each board's `config.py`.
 | Broadcast ESP-NOW by default | Works with zero MAC configuration; set `CAR_MAC` to the car's STA MAC for a targeted link |
 | MicroPython instead of C++/ESP-IDF | No build toolchain; edit `.py` files directly on the board, easy to read and change |
 | Polling instead of callbacks/tasks | Single-threaded cooperative design: the main loop owns the motors, ESP-NOW and HTTP are drained non-blockingly |
-| Flat module layout | Simple to copy with `mpremote`; no package or build configuration needed |
+| Mirrored source layout | `car/main/` and `hand/main/` match the original C++ project structure; each board directory is a MicroPython package via `__init__.py` |
 
 ## 11. Build and deployment
 
@@ -467,12 +479,12 @@ esptool.py --chip esp32 --port /dev/ttyUSB0 erase_flash
 esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
     write_flash -z 0x1000 ESP32_GENERIC-<version>.bin
 
-# car
-cd car && for f in *.py index.html; do mpremote connect /dev/ttyUSB0 cp "$f" :; done
+# car (contents of car/main/ -> board root, keeping package folders)
+mpremote connect /dev/ttyUSB0 cp -r car/main/* :
 mpremote connect /dev/ttyUSB0 reset
 
-# hand
-cd hand && for f in *.py; do mpremote connect /dev/ttyUSB1 cp "$f" :; done
+# hand (contents of hand/main/ -> board root, keeping package folders)
+mpremote connect /dev/ttyUSB1 cp -r hand/main/* :
 mpremote connect /dev/ttyUSB1 reset
 ```
 
@@ -486,16 +498,16 @@ README for the first-start setup.
 
 | Area | State |
 |---|---|
-| Drivers (car + hand) | implemented in MicroPython |
-| `protocol.py` | implemented |
+| Drivers (car + hand) | implemented in MicroPython (`drivers/`) |
+| `protocol.py` | implemented (`car/main/protocol.py`, `hand/main/protocol.py`) |
 | `docs/` | pinout, link, architecture updated for MicroPython |
-| `link.py` | implemented on both boards |
-| `web_server.py` | implemented (HTTP + WebSocket) |
-| `mode_optical.py` | implemented (proportional + escape) |
-| `mode_hand.py` | implemented (speeds + 500 ms timeout) |
-| `mode_web.py` | implemented (speeds + 500 ms timeout) |
-| `main.py` | implemented on both boards |
-| `index.html` | served from the device filesystem |
+| `link.py` | implemented on both boards (`net/link/link.py`) |
+| `web_server.py` | implemented (`net/web_server/web_server.py`, HTTP + WebSocket) |
+| `mode_optical.py` | implemented (`modes/optical/mode_optical.py`, proportional + escape) |
+| `mode_hand.py` | implemented (`modes/hand/mode_hand.py`, speeds + 500 ms timeout) |
+| `mode_web.py` | implemented (`modes/web/mode_web.py`, speeds + 500 ms timeout) |
+| `main.py` | implemented on both boards (`main/main.py`) |
+| `index.html` | served from the device filesystem (`web/index.html`) |
 | Hardware test | not run yet |
 
 Next step: flash MicroPython, upload both boards, and verify motors, sensors,

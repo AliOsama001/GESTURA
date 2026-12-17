@@ -2,15 +2,15 @@ import time
 from machine import Pin
 
 import config
-from ir import IrSensor
-from lcd import Lcd
-from link import Link
-from mode_hand import ModeHand
-from mode_optical import ModeOptical
-from mode_web import ModeWeb
-from motors import Motor
-from ultrasonic import Ultrasonic
-from web_server import WebServer
+from drivers.ir.ir import IrSensor
+from drivers.lcd.lcd import Lcd
+from drivers.motors.motors import Motor
+from drivers.ultrasonic.ultrasonic import Ultrasonic
+from modes.hand.mode_hand import ModeHand
+from modes.optical.mode_optical import ModeOptical
+from modes.web.mode_web import ModeWeb
+from net.link.link import Link
+from net.web_server.web_server import WebServer
 
 
 # =====================================================

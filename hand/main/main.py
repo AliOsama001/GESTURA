@@ -2,8 +2,8 @@ import time
 
 import config
 import protocol
-from link import Link
-from mpu import Mpu
+from drivers.mpu.mpu import Mpu
+from net.link.link import Link
 
 
 # =====================================================
