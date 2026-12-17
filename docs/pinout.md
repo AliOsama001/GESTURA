@@ -34,7 +34,7 @@ sensors and the LCD use the right header.
 | 13 | left | Mode button | to GND, internal pull-up |
 | GND | — | common ground | L298N, sensors, LCD, battery |
 
-Firmware constants: `car/main/config.hpp`.
+Firmware constants: `car/config.py`.
 
 ### L298N
 
@@ -43,13 +43,13 @@ Firmware constants: `car/main/config.hpp`.
 - The 5 V output of the L298N can power the ESP32 **only** if the battery is
   at least ~7.4 V. Otherwise power the ESP32 separately.
 - Remove the **ENA and ENB jumpers**: the ESP32 drives those pins with PWM.
-- Signal names follow `config.hpp`: the left side uses **ENB** with `L_IN1` /
+- Signal names follow `config.py`: the left side uses **ENB** with `L_IN1` /
   `L_IN2`, the right side uses **ENA** with `R_IN1` / `R_IN2`. On the L298N,
   ENB pairs with **IN3/IN4** and ENA pairs with **IN1/IN2**.
 - Left channel: both left motors wired in parallel. Right channel: both right
   motors in parallel.
 - If one side spins the wrong way, swap that side's two motor wires (or swap
-  its IN1/IN2 pins in `config.hpp`).
+  its IN1/IN2 pins in `config.py`).
 
 ### Ultrasonic HC-SR04 (x2)
 
@@ -86,7 +86,7 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 
 - VCC **5 V**, GND, SDA → GPIO 21, SCL → GPIO 22.
 - Address is usually `0x27`; some modules use `0x3F`. Change `LCD_I2C_ADDR`
-  in `config.hpp` if the screen stays blank.
+  in `config.py` if the screen stays blank.
 - If the screen is blank but powered, turn the **contrast potentiometer** on
   the back of the backpack.
 - Keep SDA/SCL wires short.
@@ -109,7 +109,7 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 - Most GY-521 modules already have I2C pull-ups.
 - Mount the MPU rigidly to the glove. Its axis signs depend on orientation;
   if a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
-  `hand/main/config.hpp` (no need to edit the mapping code).
+  `hand/config.py` (no need to edit the mapping code).
 - Power the hand board from a small battery/power bank (USB) — it is wireless.
 - Hold the glove still during boot: the driver captures the neutral pose.
 
@@ -117,13 +117,14 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 
 | Setting | Value | Where |
 |---|---|---|
-| Car WiFi AP SSID | `Car-01` | `car/main/config.hpp` |
-| Car WiFi AP password | `12345678` | `car/main/config.hpp` |
+| Car WiFi AP SSID | `Car-01` | `car/config.py` |
+| Car WiFi AP password | `12345678` | `car/config.py` |
 | WiFi channel | `6` | both configs |
 | ESP-NOW rate | 50 packets/s | `SEND_INTERVAL_MS = 20` |
 | Link safety timeout | 500 ms | `LINK_TIMEOUT_MS` |
-| Hand target MAC | broadcast by default | `CAR_MAC` in `hand/main/config.hpp` |
+| Hand target MAC | broadcast by default | `CAR_MAC` in `hand/config.py` |
 
 The hand defaults to the broadcast address so the link works without copying
-anything. For a targeted link, replace `CAR_MAC` with the car's **STA MAC**
-(the car prints it at boot). See [`esp-now-link.md`](esp-now-link.md).
+anything. For a targeted link, set `CAR_MAC` in `hand/config.py` to the car's
+**STA MAC** as a 6-byte value (the car prints it at boot). See
+[`esp-now-link.md`](esp-now-link.md).

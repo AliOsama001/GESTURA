@@ -1,6 +1,7 @@
-# Smart Car — ESP32 with 3 control modes
+# Smart Car — ESP32 with 3 control modes (MicroPython)
 
-A 4-wheel car built around **two ESP32 DevKit V1** boards:
+A 4-wheel car built around **two ESP32 DevKit V1** boards, running
+**MicroPython**:
 
 | Board | Job |
 |---|---|
@@ -38,32 +39,27 @@ Pin map and wiring details: [`docs/pinout.md`](docs/pinout.md).
 
 ```
 Car/
-├── car/                       ESP32 #1 — car firmware (ESP-IDF project)
-│   └── main/
-│       ├── main.cpp           entry point, mode switching
-│       ├── config.hpp         all pins and constants
-│       ├── protocol.hpp       ESP-NOW message (same file in hand/)
-│       ├── drivers/
-│       │   ├── motors/        L298N: Motor class (-100..100 %)
-│       │   ├── ultrasonic/    HC-SR04: Ultrasonic class
-│       │   ├── ir/            IR bumper: IrSensor class
-│       │   └── lcd/           16x2 I2C: Lcd class
-│       ├── modes/
-│       │   ├── optical/       obstacle avoidance
-│       │   ├── hand/          ESP-NOW commands -> motors
-│       │   └── web/           WiFi AP + web control
-│       ├── net/
-│       │   ├── link/          ESP-NOW receiver
-│       │   └── web_server/    HTTP + WebSocket server
-│       └── web/index.html     control page (embedded in firmware)
+├── car/                       ESP32 #1 — car firmware (MicroPython)
+│   ├── main.py                entry point, boot, button, mode switching
+│   ├── config.py              all pins and constants
+│   ├── protocol.py            ESP-NOW message (same file in hand/)
+│   ├── motors.py              L298N: Motor class (-100..100 %)
+│   ├── ultrasonic.py          HC-SR04: Ultrasonic class
+│   ├── ir.py                  IR bumper: IrSensor class
+│   ├── lcd.py                 16x2 I2C: Lcd class
+│   ├── mode_optical.py        obstacle avoidance
+│   ├── mode_hand.py           ESP-NOW commands -> motors
+│   ├── mode_web.py            browser commands -> motors
+│   ├── link.py                WiFi AP + ESP-NOW receiver
+│   ├── web_server.py          HTTP + WebSocket server
+│   └── index.html             control page (loaded from the device filesystem)
 │
-├── hand/                      ESP32 #2 — glove firmware (ESP-IDF project)
-│   └── main/
-│       ├── main.cpp           read MPU, map angles, send ESP-NOW
-│       ├── config.hpp         pins, deadzone, send rate, CAR_MAC
-│       ├── protocol.hpp       same CarMsg as the car
-│       ├── drivers/mpu/       MPU6050 angle driver
-│       └── net/link/          ESP-NOW sender
+├── hand/                      ESP32 #2 — glove firmware (MicroPython)
+│   ├── main.py                read MPU, map angles, send ESP-NOW
+│   ├── config.py              pins, deadzone, send rate, CAR_MAC
+│   ├── protocol.py            same CarMsg as the car
+│   ├── mpu.py                 MPU6050 angle driver
+│   └── link.py                ESP-NOW sender
 │
 ├── docs/
 │   ├── pinout.md              wiring tables
@@ -73,43 +69,72 @@ Car/
 └── README.md
 ```
 
-## Build and flash
+## Flash MicroPython and upload the firmware
 
-Requirements: **ESP-IDF v5.3 or newer** (tested with v6.1) and the `esp32`
-target. The car uses the legacy I2C driver, which is still shipped with
-ESP-IDF.
+Requirements:
 
-### Car board
+- **MicroPython for ESP32** v1.24.1 or newer on both boards (latest stable
+  recommended). `espnow` exists since v1.21, but v1.24.1 fixes ESP32 WLAN
+  channel configuration in AP mode, which the ESP-NOW link relies on.
+  Download the generic ESP32 firmware from
+  <https://micropython.org/download/ESP32_GENERIC/>.
+- `esptool` for the initial MicroPython install, and `mpremote` to copy the
+  `.py` files and `index.html` onto the boards:
+  `pip install esptool mpremote`.
+
+### 1. Install MicroPython (once per board)
+
+Car board on `/dev/ttyUSB0`, hand board on `/dev/ttyUSB1` — adjust ports as
+needed. For a 4 MB DevKit V1, write the firmware at offset `0x1000`:
+
+```bash
+esptool.py --chip esp32 --port /dev/ttyUSB0 erase_flash
+esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
+    write_flash -z 0x1000 ESP32_GENERIC-<version>.bin
+```
+
+(On esptool v5 the command is `esptool` instead of `esptool.py`.)
+
+### 2. Copy the project files
+
+No build step is needed: MicroPython runs `main.py` automatically at boot.
+
+Car board:
 
 ```bash
 cd car
-idf.py set-target esp32
-idf.py build
-idf.py -p /dev/ttyUSB0 flash monitor
+for f in *.py index.html; do
+  mpremote connect /dev/ttyUSB0 cp "$f" :
+done
+mpremote connect /dev/ttyUSB0 reset
 ```
 
-### Hand board
+Hand board:
 
 ```bash
 cd hand
-idf.py set-target esp32
-idf.py build
-idf.py -p /dev/ttyUSB1 flash monitor
+for f in *.py; do
+  mpremote connect /dev/ttyUSB1 cp "$f" :
+done
+mpremote connect /dev/ttyUSB1 reset
 ```
 
 On Linux, your user needs access to the serial ports (usually the `dialout`
-group).
+group). To edit a file on the board, connect with `mpremote connect
+/dev/ttyUSB0`; Ctrl-D soft-resets and runs `main.py`.
 
 ### First start
 
-1. Flash the car and watch the serial monitor at boot. It prints the car's
-   **STA MAC address** and starts a WiFi access point named `Car-01`.
+1. Upload the car firmware and watch the serial output (115200 baud) at boot.
+   It prints the car's **STA MAC address** and starts a WiFi access point named
+   `Car-01`.
 2. The hand ships with `CAR_MAC` set to the ESP-NOW **broadcast** address, so
    the radio link works without any configuration. For a targeted (unicast)
-   link, copy the car's STA MAC into `hand/main/config.hpp` and flash the hand.
-3. Flash the hand board. **Hold the glove still for about half a second** at
-   power-up: the MPU driver learns that pose as "flat".
-4. Keep both boards on the same WiFi channel (channel 6, set in config).
+   link, copy the car's STA MAC into `hand/config.py` and upload the hand files
+   again.
+3. Upload the hand firmware. **Hold the glove still for about half a second**
+   at power-up: the MPU driver learns that pose as "flat".
+4. Keep both boards on the same WiFi channel (channel 6, set in `config.py`).
 
 More details: [`docs/esp-now-link.md`](docs/esp-now-link.md).
 
@@ -126,7 +151,7 @@ steering between obstacles. The LCD shows `MODE: OPTICAL`.
 2. Short-press the car button once: the LCD shows `MODE: HAND`.
 3. Tilt forward/back to drive, tilt left/right to steer. Flat hand = stop.
 4. If a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
-   `hand/main/config.hpp` and re-flash the hand.
+   `hand/config.py` and upload the file again.
 
 If no ESP-NOW packet arrives for 500 ms (glove off, out of range, empty
 battery), the car stops automatically.
@@ -151,25 +176,25 @@ to stop the motors immediately; release it to resume the selected mode.
 
 | Part | Status |
 |---|---|
-| Pin map / config | done |
-| ESP-NOW message format | done |
-| Motor driver | done |
-| Ultrasonic driver | done |
-| IR driver | done |
-| LCD driver | done |
-| MPU6050 driver | done |
-| ESP-NOW link (both boards) | done, wired into both mains |
-| Web server + page | done (WebSocket + embedded page) |
-| Optical mode | done (proportional + escape) |
-| Hand mode | done (50 Hz speeds + 500 ms timeout) |
-| Web mode | done (WebSocket + 500 ms timeout) |
-| `main.cpp` | done on both boards |
-| Build | car and hand compile for `esp32` (ESP-IDF v6.1) |
+| Pin map / config | done (MicroPython `config.py`) |
+| ESP-NOW message format | done (`protocol.py`) |
+| Motor driver | done (`motors.py`) |
+| Ultrasonic driver | done (`ultrasonic.py`) |
+| IR driver | done (`ir.py`) |
+| LCD driver | done (`lcd.py`) |
+| MPU6050 driver | done (`mpu.py`) |
+| ESP-NOW link (both boards) | done (`link.py` on each board) |
+| Web server + page | done (HTTP + WebSocket, page in `car/index.html`) |
+| Optical mode | done (`mode_optical.py`) |
+| Hand mode | done (`mode_hand.py`, 500 ms timeout) |
+| Web mode | done (`mode_web.py`, 500 ms timeout) |
+| `main.py` | done on both boards |
 | Hardware test | not run yet |
 
 ## Safety notes
 
-- The car stops automatically if no ESP-NOW packet arrives for 500 ms in hand mode.
+- The car stops automatically if no ESP-NOW packet arrives for 500 ms in hand
+  mode.
 - The same 500 ms stop applies in web mode when the browser stops sending.
 - Always power the motors from the battery, never from the ESP32 3.3 V pin.
 - HC-SR04 ECHO outputs 5 V — use a resistor divider before the ESP32.

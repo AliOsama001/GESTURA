@@ -1,2 +1,0 @@
-# Web control page connects to a WebSocket endpoint (/ws).
-CONFIG_HTTPD_WS_SUPPORT=y

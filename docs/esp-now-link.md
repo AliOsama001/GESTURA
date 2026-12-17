@@ -1,7 +1,7 @@
 # How the two ESP32s talk — the ESP-NOW link
 
 This document explains how the hand (glove) board and the car board
-communicate, and what the two `net/link` files are responsible for.
+communicate, and what the two `link.py` files are responsible for.
 
 ## Overview
 
@@ -25,44 +25,53 @@ times per second; the car receives the latest one and drives the motors.
 
 | Board | File | Role |
 |---|---|---|
-| Car (ESP32 #1) | `car/main/net/link/link.*` | ESP-NOW **receiver** + WiFi AP for the web page |
-| Hand (ESP32 #2) | `hand/main/net/link/link.*` | ESP-NOW **sender** |
+| Car (ESP32 #1) | `car/link.py` | ESP-NOW **receiver** + WiFi AP for the web page |
+| Hand (ESP32 #2) | `hand/link.py` | ESP-NOW **sender** |
 
 ## Boot sequence
 
 ### Car (receiver)
 
-1. Initialize NVS and the network stack (WiFi requires NVS).
-2. Set WiFi mode to **AP+STA** (`WIFI_MODE_APSTA`):
+1. Create both WLAN interfaces with `network.WLAN` (`STA_IF` and `AP_IF`).
+2. Deactivate both first to get a known state (WiFi survives a soft reset).
+3. Activate the AP, then configure it (the AP interface must be active before
+   `config()` works):
+   - SSID `Car-01`, password `12345678`, WPA2, fixed **channel 6**,
+     `max_clients=4`.
    - AP interface -> serves the web control page at `192.168.4.1`.
-   - STA interface -> the interface ESP-NOW uses.
-3. Start the SoftAP on a **fixed channel** (for example channel 6).
-4. Call `esp_now_init()` and register the receive callback.
-5. No peer entry is needed to receive: ESP-NOW delivers frames from any
-   sender on the channel. The callback filters by packet length and magic.
+4. Activate the STA interface and set its channel to the same **channel 6**.
+   Disable WiFi power management (`pm=PM_NONE`) when the firmware supports it
+   so ESP-NOW packets are not delayed.
+5. Read and print the STA MAC (`sta.config('mac')`).
+6. Create the ESP-NOW object and call `e.active(True)`.
+7. No peer entry is needed to receive: ESP-NOW delivers frames from any
+   sender on the channel. The main loop drains the receive queue and filters
+   by packet length and magic.
 
 ### Hand (sender)
 
-1. Initialize NVS and the network stack.
-2. Start WiFi in **STA mode**. It never connects to any router.
-3. Call `esp_wifi_set_channel(6, ...)` — this **must equal** the car's channel.
-4. Call `esp_now_init()`, then add the target as a peer with
-   `esp_now_add_peer`. ESP-NOW requires this even for the **broadcast**
-   address (`FF:FF:FF:FF:FF:FF`); it is not added automatically.
-5. Main loop:
+1. Create the STA interface, deactivate it, activate it again, and set the
+   channel to the car's channel (`6`). Disable modem sleep (`pm=PM_NONE`)
+   when the firmware supports it.
+2. Create the ESP-NOW object, call `e.active(True)`, then register the target
+   with `e.add_peer(CAR_MAC)`. ESP-NOW requires the destination even for the
+   **broadcast** address (`FF:FF:FF:FF:FF:FF`).
+3. Main loop every `SEND_INTERVAL_MS`:
    - `mpu.update()`
-   - map pitch/roll to `left` / `right` speeds
-   - `esp_now_send(car_mac, &msg, sizeof(CarMsg))` every 20 ms.
-6. Hold the glove still for ~0.5 s after power-up: the MPU driver uses that
+   - map pitch/roll to left/right motor speeds
+   - `link.send(protocol.pack_msg(...))` (`e.send(mac, msg, False)`,
+     fire-and-forget so it never waits for an ACK)
+4. Hold the glove still for ~0.5 s after power-up: the MPU driver uses that
    pose as neutral (flat hand = stop).
 
 ## Two gotchas that stop packets
 
 ### 1. The WiFi channel must match
 
-The car's SoftAP defines the channel (for example 6). The hand defaults to
-channel 1 after WiFi init, so the hand **must explicitly set channel 6**.
-If the channels differ, packets are silently lost — no error is reported.
+The car's SoftAP defines the channel (6). The hand defaults to channel 1
+after WiFi init, so the hand **must explicitly set channel 6** with
+`sta.config(channel=6)`. If the channels differ, packets are silently lost —
+no error is reported.
 
 ### 2. ESP-NOW uses the STA MAC, not the AP MAC
 
@@ -70,112 +79,121 @@ The car's AP interface and STA interface have **different MAC addresses**.
 ESP-NOW operates on the STA interface, so a **unicast** hand must target the
 car's **STA** MAC (not the AP MAC).
 
-The hand defaults to the broadcast address (`FF:FF:FF:FF:FF:FF`), so this is
-optional — the link works without configuring anything. For a targeted link:
+The hand defaults to the broadcast address (`b'\xff\xff\xff\xff\xff\xff'`),
+so this is optional — the link works without configuring anything. For a
+targeted link:
 
-1. Read the car's STA MAC from its serial log at boot.
-2. Put it in `hand/main/config.hpp` as `CAR_MAC`.
-3. Flash the hand.
+1. Read the car's STA MAC from its serial output at boot.
+2. Put it in `hand/config.py` as `CAR_MAC` (a 6-byte value), for example:
+   `CAR_MAC = bytes([0x24, 0x6F, 0x28, 0xAA, 0xBB, 0xCC])`.
+3. Upload `hand/config.py` to the board and reset it.
 
 The car prints its MAC with:
 
-```cpp
-uint8_t mac[6];
-esp_wifi_get_mac(WIFI_IF_STA, mac);
+```python
+sta = network.WLAN(network.STA_IF)
+mac = sta.config('mac')   # 6 bytes
 ```
 
-## The receive callback rule
+## Receiving without blocking the control loop
 
-On the car, the ESP-NOW callback runs in the **WiFi task**, not in the main
-loop. It must be fast and must not touch hardware:
+No receive callback or background task is used. The car's `Link.read()`
+drains all queued packets using the non-blocking `ESPNow.irecv(0)`, validates
+each 4-byte `CarMsg`, and keeps only the newest left/right pair and its
+timestamp:
 
-```cpp
-void on_recv(const esp_now_recv_info_t* info, const uint8_t* data, int len) {
-    if (len != sizeof(CarMsg)) return;
-
-    CarMsg m;
-    memcpy(&m, data, sizeof(m));
-    if (m.magic != CAR_MSG_MAGIC) return;
-
-    latest_cmd = m;                        // just store it
-    last_packet_ms = xTaskGetTickCount();  // just timestamp it
-}
+```python
+while True:
+    mac, data = self.espnow.irecv(0)
+    if mac is None:
+        break
+    if len(data) != protocol.CAR_MSG_SIZE:
+        continue
+    magic, left, right, seq = protocol.unpack_msg(data)
+    if magic != protocol.CAR_MSG_MAGIC:
+        continue
+    self.latest = (left, right)
+    self.last_packet_ms = time.ticks_ms()
 ```
 
-Do **not** call `motor.set_speed()`, LCD functions, or anything else that
-blocks inside the callback. The main loop reads `latest_cmd` and applies it.
+`read()` returns the newest `(left, right)` tuple once and clears the flag.
+The main loop is the only place that writes to the motors; no hardware is
+touched inside the receive path.
 
 ## The safety timeout
 
 If no valid packet arrives for `LINK_TIMEOUT_MS` (500 ms), the car must stop:
 
-```
-if (now - last_packet_ms > LINK_TIMEOUT_MS) {
-    motor_left.stop();
-    motor_right.stop();
-}
+```python
+if not link.connected():
+    motor_left.stop()
+    motor_right.stop()
 ```
 
-This covers: glove switched off, battery empty, out of range, or crashed
-firmware.
+`connected()` compares `time.ticks_diff(time.ticks_ms(), last_packet_ms)`
+against `LINK_TIMEOUT_MS`. This covers: glove switched off, battery empty,
+out of range, or crashed firmware.
 
 ## What the link files contain
 
-### `car/main/net/link/link.hpp` — receiver
+### `car/link.py` — receiver
 
-```cpp
-class Link {
-public:
-    bool init();                    // NVS, WiFi AP+STA, ESP-NOW, callback
-    bool read(CarMsg* out);         // true if a new packet arrived
-    bool connected() const;         // packet within LINK_TIMEOUT_MS
-    const uint8_t* sta_mac() const; // print the MAC at boot
-private:
-    ...
-};
+```python
+class Link:
+    def init(self):                 # WiFi AP+STA, ESP-NOW, prints STA MAC
+    def read(self):                 # newest (left, right) or None
+    def connected(self):            # packet within LINK_TIMEOUT_MS
 ```
 
-### `hand/main/net/link/link.hpp` — sender
+### `hand/link.py` — sender
 
-```cpp
-class Link {
-public:
-    bool init(const uint8_t car_mac[6], uint8_t channel);
-    bool send(const CarMsg& msg);
-};
+```python
+class Link:
+    def init(self, car_mac, channel):   # STA + channel + peer registration
+    def send(self, data):               # 4-byte packet over ESP-NOW
 ```
 
-The receive callback is a `static` member function, so it has no `this`
-pointer. The receiver keeps the newest packet and timestamp in static members
-of the single `Link` object:
+`Link.send()` calls `espnow.send(mac, data, False)` (fire-and-forget, so it
+does not block waiting for an ACK), catches `OSError` and returns `False`, so
+a temporary send failure never crashes the glove firmware. The sender treats
+an `ESP_ERR_ESPNOW_EXIST` error from `add_peer()` as success.
 
-```cpp
-static CarMsg latest_;
-static volatile bool has_new_;
-static bool ever_received_;
-static uint32_t last_packet_ticks_;
+## Message format
+
+`car/protocol.py` and `hand/protocol.py` are identical copies:
+
+```python
+CAR_MSG_MAGIC = 0xC5
+_FORMAT = '<BbbB'    # magic, int8 left, int8 right, uint8 seq
+
+def pack_msg(left, right, seq):
+    return struct.pack(_FORMAT, CAR_MSG_MAGIC, left, right, seq & 0xFF)
+
+def unpack_msg(data):
+    return struct.unpack(_FORMAT, data)
 ```
 
-`read()` copies `latest_` and clears the flag. The callback never touches
-motors, the LCD, or anything that can block.
+Four bytes on the wire, same layout as the previous C++ `CarMsg`:
 
-The sender checks its target: it always adds `CAR_MAC` with
-`esp_now_add_peer` (a broadcast address must be added explicitly), but treats
-`ESP_ERR_ESPNOW_EXIST` as success. Both boards use `esp_now_recv_info_t`,
-which requires **ESP-IDF v5.3 or newer**.
+| Byte | Field | Meaning |
+|---:|---|---|
+| 0 | `magic` | `0xC5` — reject garbage packets |
+| 1 | `left` | -100..100, negative = backward |
+| 2 | `right` | -100..100, negative = backward |
+| 3 | `seq` | increments every packet (debug only) |
 
 ## Config constants
 
-| Board | `config.hpp` values |
+| Board | `config.py` values |
 |---|---|
 | car | `WIFI_AP_SSID = "Car-01"`, `WIFI_AP_PASSWORD = "12345678"`, `WIFI_CHANNEL = 6` |
-| hand | `CAR_MAC = { 0xFF, ... }` (broadcast by default), `WIFI_CHANNEL = 6` |
+| hand | `CAR_MAC = b'\xff' * 6` (broadcast by default), `WIFI_CHANNEL = 6` |
 
 ## How the link fits the three modes
 
 | Mode | Command source |
 |---|---|
-| Hand | `Link::read()` -> motors (with 500 ms timeout) |
+| Hand | `Link.read()` -> motors (with 500 ms timeout) |
 | Web | `web_server` (HTTP/WebSocket) -> motors; link ignored |
 | Optical | ultrasonic + IR logic -> motors; link ignored |
 
@@ -188,15 +206,15 @@ observe packet loss while debugging.
 ## Implementation status and test plan
 
 1. ~~Write both `link` classes.~~ **done**
-2. ~~Wire the car receiver into `main.cpp` and log received packets.~~ **done**
+2. ~~Wire the car receiver into `main.py` and log received packets.~~ **done**
 3. ~~Write the hand main: read MPU, map angles, send 50 packets/s.~~ **done**
-4. ~~Add hand mode on the car (`Link::read()` + 500 ms timeout).~~ **done**
-5. Next: flash both boards and hold the glove still at power-up.
+4. ~~Add hand mode on the car (`Link.read()` + 500 ms timeout).~~ **done**
+5. Next: upload both boards and hold the glove still at power-up.
 6. Verify the serial log shows the hand's pitch/roll and changing `L`/`R`
    values, and that the car's motors follow in **HAND** mode.
 7. If a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
-   `hand/main/config.hpp` instead of changing the mapping code.
+   `hand/config.py` instead of changing the mapping code.
 
-Both mains now initialize the link. The car sends nothing back, and the web
-server runs all the time on the same radio; only the selected mode is allowed
-to drive the motors. Nothing has been tested on real hardware yet.
+Both mains initialize the link. The car sends nothing back, and the web
+server runs on the same radio; only the selected mode is allowed to drive the
+motors. Nothing has been tested on real hardware yet.

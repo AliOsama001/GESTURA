@@ -10,7 +10,7 @@ Companion documents:
 
 ## 1. System overview
 
-The project uses **two independent ESP32 firmware projects**. They are
+The project uses **two independent ESP32 MicroPython firmwares**. They are
 separate because the glove must be wireless and the boards have very
 different jobs.
 
@@ -44,39 +44,36 @@ transmits.
 
 ## 3. Firmware layout
 
-Each board is a complete ESP-IDF project with its own `CMakeLists.txt`,
-`sdkconfig.defaults`, and `main/` component.
+Each board is a flat folder of MicroPython modules copied onto the board's
+filesystem. At boot MicroPython executes `main.py`; there is no compile step.
 
 ```
-car/main/
-├── main.cpp              entry point: init, button, mode loop
-├── config.hpp            all pins + behaviour constants
-├── protocol.hpp          CarMsg (identical copy in hand/)
-├── drivers/
-│   ├── motors/           Motor class (one per side)
-│   ├── ultrasonic/       Ultrasonic class (one per sensor)
-│   ├── ir/               IrSensor class
-│   └── lcd/              Lcd class (HD44780 over PCF8574)
-├── modes/
-│   ├── optical/          autonomous obstacle avoidance
-│   ├── hand/             ESP-NOW drive
-│   └── web/              browser drive
-├── net/
-│   ├── link/             ESP-NOW receiver
-│   └── web_server/       HTTP + WebSocket server
-└── web/index.html        control page, embedded into the binary
+car/
+├── main.py              entry point: init, button, mode loop
+├── config.py            all pins + behaviour constants
+├── protocol.py          CarMsg pack/unpack (identical copy in hand/)
+├── motors.py            Motor class (one per side)
+├── ultrasonic.py        Ultrasonic class (one per sensor)
+├── ir.py                IrSensor class
+├── lcd.py               Lcd class (HD44780 over PCF8574)
+├── mode_optical.py      autonomous obstacle avoidance
+├── mode_hand.py         ESP-NOW drive
+├── mode_web.py          browser drive
+├── link.py              WiFi AP + ESP-NOW receiver
+├── web_server.py        HTTP + WebSocket server
+└── index.html           control page, read from the device filesystem
 
-hand/main/
-├── main.cpp              init, read MPU, map angles, send
-├── config.hpp            pins, deadzone, max tilt, send rate, CAR_MAC
-├── protocol.hpp          same CarMsg
-├── drivers/mpu/          Mpu class (accelerometer angles)
-└── net/link/             ESP-NOW sender
+hand/
+├── main.py              init, read MPU, map angles, send
+├── config.py            pins, deadzone, max tilt, send rate, CAR_MAC
+├── protocol.py          same CarMsg
+├── mpu.py               Mpu class (accelerometer angles)
+└── link.py              ESP-NOW sender
 ```
 
 **Layering rule:** drivers touch hardware, modes contain behaviour, net
-handles radio/HTTP, `main.cpp` wires everything together. A driver never
-includes a mode; a mode never talks to ESP-NOW directly.
+handles radio/HTTP, `main.py` wires everything together. A driver never
+imports a mode; a mode never talks to ESP-NOW directly.
 
 ## 4. Driver APIs (implemented)
 
@@ -84,61 +81,57 @@ Each hardware unit is a class so it can be instantiated, tested, and reused.
 
 ### Car
 
-```cpp
-// motors/motors.hpp
-class Motor {
-    Motor(int en_pin, int in1_pin, int in2_pin);
-    void init();
-    void set_speed(int percent);   // -100..100, 0 = stop
-    void stop();
-};
+```python
+# motors.py
+class Motor:
+    def __init__(self, en_pin, in1_pin, in2_pin): ...
+    def init(self): ...
+    def set_speed(self, percent):   # -100..100, 0 = stop
+    def stop(self): ...
 
-// ultrasonic/ultrasonic.hpp
-class Ultrasonic {
-    Ultrasonic(int trig_pin, int echo_pin);
-    void init();
-    int  read_cm();                // -1 = no response, capped at 400 cm
-};
+# ultrasonic.py
+class Ultrasonic:
+    def __init__(self, trig_pin, echo_pin): ...
+    def init(self): ...
+    def read_cm(self):              # -1 = no response, capped at 400 cm
 
-// ir/ir.hpp
-class IrSensor {
-    IrSensor(int pin);
-    void init();
-    bool blocked();                // true = obstacle very close
-};
+# ir.py
+class IrSensor:
+    def __init__(self, pin): ...
+    def init(self): ...
+    def blocked(self):              # True = obstacle very close
 
-// lcd/lcd.hpp
-class Lcd {
-    Lcd(int sda_pin, int scl_pin, int addr);
-    void init();
-    void print(int row, const char* text);   // pads to 16 chars
-    void clear();
-};
+# lcd.py
+class Lcd:
+    def __init__(self, sda_pin, scl_pin, addr): ...
+    def init(self): ...
+    def print(self, row, text):     # pads to 16 chars
+    def clear(self): ...
 ```
 
 Implementation notes:
 
-- **Motor** uses LEDC PWM at 1 kHz, 10-bit duty. The first object takes LEDC
-  channel 0, the second channel 1, automatically. Only one shared timer is
-  configured.
-- **Ultrasonic** busy-waits on the echo pulse with microsecond timing. A
-  file-level timestamp enforces 60 ms between triggers across *both*
-  sensors, preventing crosstalk.
-- **IrSensor** is a one-pin digital read, active level from config.
-- **Lcd** implements the HD44780 4-bit protocol itself over I2C (PCF8574
-  backpack); no external library.
+- **Motor** uses `machine.PWM` (LEDC) at 1 kHz. Duty is scaled with
+  `duty_u16()` over 0..65535. MicroPython allocates a separate LEDC channel
+  for each `PWM` object automatically.
+- **Ultrasonic** busy-waits on the echo pulse with `time.ticks_us()` /
+  `time.sleep_us()`. A module-level timestamp enforces 60 ms between
+  triggers across *both* sensors, preventing crosstalk.
+- **IrSensor** is a one-pin digital `machine.Pin` read, active level from
+  `config.py`.
+- **Lcd** implements the HD44780 4-bit protocol itself over `machine.I2C`
+  (PCF8574 backpack); no external library.
 
 ### Hand
 
-```cpp
-// drivers/mpu/mpu.hpp
-class Mpu {
-    Mpu(int sda_pin, int scl_pin, int addr);
-    bool init();       // wake, configure, self-level (~0.5 s)
-    bool update();     // one filtered sample; false if read failed
-    float pitch() const;   // forward/back tilt, degrees
-    float roll() const;    // left/right tilt, degrees
-};
+```python
+# mpu.py
+class Mpu:
+    def __init__(self, sda_pin, scl_pin, addr): ...
+    def init(self):       # wake, configure, self-level (~0.5 s)
+    def update(self):     # one filtered sample; False if read failed
+    def pitch(self):      # forward/back tilt, degrees
+    def roll(self):       # left/right tilt, degrees
 ```
 
 The MPU driver uses the accelerometer only. Angles:
@@ -151,20 +144,28 @@ pitch = atan2(-ax, sqrt(ay² + az²))
 A low-pass filter (`0.8·old + 0.2·new`) removes jitter. `init()` averages
 50 samples to learn the neutral pose, so the glove's natural hold becomes
 0°. This avoids gyro drift entirely; the trade-off is that fast wrist
-flicks are not tracked precisely (acceptable for this car).
+flicks are not tracked precisely (acceptable for this car). I2C errors are
+caught and reported as `False`/`None` instead of crashing the firmware.
 
 ## 5. Message protocol
 
-One struct, defined identically in both projects:
+One layout, defined identically in both projects using `struct` format
+`<BbbB`:
 
-```cpp
-struct CarMsg {
-    uint8_t magic;   // 0xC5 — reject garbage packets
-    int8_t  left;    // -100..100
-    int8_t  right;   // -100..100
-    uint8_t seq;     // increments every packet (debug only)
-};                   // exactly 4 bytes (static_assert)
+```python
+CAR_MSG_MAGIC = 0xC5
+_FORMAT = '<BbbB'
+
+def pack_msg(left, right, seq):
+    return struct.pack(_FORMAT, CAR_MSG_MAGIC, left, right, seq & 0xFF)
 ```
+
+| Byte | Field | Meaning |
+|---:|---|---|
+| 0 | `magic` (uint8) | `0xC5` — reject garbage packets |
+| 1 | `left` (int8) | -100..100 |
+| 2 | `right` (int8) | -100..100 |
+| 3 | `seq` (uint8) | increments every packet (debug only) |
 
 The hand computes **motor speeds**, not angles, and sends them. The car does
 no angle math — it just applies `left`/`right`. This keeps the car side
@@ -194,51 +195,57 @@ right = clamp(throttle - steer, -100, 100)
 | Hand action | left / right | Result |
 |---|---|---|
 | flat | 0 / 0 | stopped |
-| tilt forward 30° | 60 / 60 | straight |
+| tilt forward 30° | 59 / 59 | straight |
 | forward + slight right | 80 / 40 | right curve |
 | tilt right 45° only | 100 / -100 | spin in place |
-| tilt back 30° | -60 / -60 | reverse |
+| tilt back 30° | -59 / -59 | reverse |
 
-4. Fill in `magic`, `seq`, and `esp_now_send()`.
+4. Pack `magic`, `left`, `right`, `seq` and send it with
+   `espnow.send(mac, msg, False)` through `Link.send()` (fire-and-forget, no
+   ACK wait).
 
 Signs of pitch/roll depend on MPU mounting; they are corrected with
-`PITCH_SIGN` / `ROLL_SIGN` in `hand/main/config.hpp`, not by editing the
-mapping math.
+`PITCH_SIGN` / `ROLL_SIGN` in `hand/config.py`, not by editing the mapping
+math.
 
 ## 7. Car runtime design
 
 ### Boot
 
 1. Initialize drivers: motors, ultrasonic, IR, LCD.
-2. Initialize `Link` (WiFi AP+STA, channel 6, ESP-NOW receiver, callback).
-3. Initialize `WebServer` (HTTP + WebSocket, serves `/` and `/ws`).
+2. Initialize `Link` (WiFi AP+STA, channel 6, ESP-NOW receiver).
+3. Initialize `WebServer` (non-blocking HTTP + WebSocket on port 80, serving
+   `/` and `/ws`).
 4. Start in **Optical** mode; show it on the LCD.
 
 ### Main loop
 
 ```
 loop every ~20 ms:
-    if button pressed (debounced):
+    web_server.poll()          # always service HTTP/WebSocket
+
+    if button pressed (debounced, one-shot):
         stop motors
         next mode
         update LCD
+        call mode.start()
 
     if button held:
         stop motors
+        sleep 10 ms
         continue
 
     switch mode:
         optical -> autonomous update
-        hand    -> apply latest CarMsg (stop on 500 ms silence)
-        web     -> apply latest web command (stop on timeout)
+        hand    -> apply newest CarMsg (stop on 500 ms silence)
+        web     -> apply newest web command (stop on timeout)
 
-    update LCD status line
-    vTaskDelay(20 ms)
+    sleep 20 ms
 ```
 
 The loop is the **only place** that calls `motor.set_speed()`, through the
-active mode class. The ESP-NOW callback and HTTP handlers only store the
-latest command and timestamp.
+active mode class. `Link.read()` and `web_server.read()` only return stored
+commands and timestamps; the WebSocket HTTP tasks never touch the motors.
 
 ### Mode behaviour
 
@@ -251,18 +258,18 @@ around obstacles instead of stop-and-turn.
 if escaping                                  -> continue reverse/turn phase
 if ir_front.blocked()                        -> escape (reverse, then spin right)
 
-left  = us_left.read_cm()                    (~60 ms)
-right = us_right.read_cm()                   (~60 ms)
+left  = us_left.read_cm()                    (~60 ms gap + echo pulse)
+right = us_right.read_cm()                   (~60 ms gap + echo pulse)
 
 if either reading == -1                      -> stop ("SENSOR ERR")
 if left <= 20 cm and right <= 20 cm          -> escape (reverse, then spin right)
 
 nearest = min(left, right)
 base    = DEFAULT_SPEED * (nearest - 20) / (60 - 20)   clamped 0..DEFAULT_SPEED
-steer   = 0.8 * (right - left)                         clamped +/-50
+steer   = 0.8 * (right - left)                         clamped ±50
 
-left_speed  = clamp(base + steer, -100, 100)
-right_speed = clamp(base - steer, -100, 100)
+left_speed  = clamp(round(base + steer), -100, 100)
+right_speed = clamp(round(base - steer), -100, 100)
 ```
 
 | Situation | Result |
@@ -275,17 +282,20 @@ right_speed = clamp(base - steer, -100, 100)
 The 20 ms control loop cannot read both ultrasonic sensors quickly (each
 read needs 60 ms spacing), so a normal decision takes ~130 ms. Escape
 phases are non-blocking: `update()` returns immediately and the motors
-keep moving until the phase time is up. The LCD line 2 shows
-`L.. R.. left/right` so the equation can be watched live.
+keep moving until the phase time is up (tracked with `time.ticks_ms()`).
+The LCD line 2 shows `L.. R.. left/right` so the equation can be watched
+live.
 
 **Hand**
 
 Apply the newest valid `CarMsg`. If none within `LINK_TIMEOUT_MS` (500 ms),
-stop. This protects against glove power loss or out-of-range.
+stop. This protects against glove power loss or out-of-range. The receiver
+drains all queued ESP-NOW packets on every `Link.read()` with `irecv(0)`,
+keeping the newest one.
 
 **Web**
 
-The embedded page opens a WebSocket to `/ws` and sends text commands
+The page at `index.html` opens a WebSocket to `/ws` and sends text commands
 `left,right`:
 
 ```
@@ -294,17 +304,23 @@ The embedded page opens a WebSocket to `/ws` and sends text commands
 "0,0"      stop
 ```
 
+`WebServer` is a small non-blocking TCP server polled from the main loop.
+It serves `index.html` over HTTP, performs the RFC 6455 WebSocket handshake
+(`Sec-WebSocket-Accept` via SHA-1 + Base64), unmasks client frames, answers
+pings, and parses `left,right` text frames. It stores only the newest
+command and its timestamp.
+
 The page sends a heartbeat 10 times per second even when idle, so the same
 500 ms safety timeout also works for the browser. If the phone sleeps, the
 page closes, or WiFi drops, the car stops.
 
 The page uses hold-to-drive buttons, a speed slider, arrow/WASD keys on a
-desktop, and a stop button. It lives in `web/index.html` and is embedded
-into the firmware by `EMBED_FILES`, so no internet or file system is needed.
+desktop, and a stop button. It lives in `car/index.html` on the device
+filesystem, so no internet is needed.
 
 ### Mode switching
 
-A single button on GPIO 4 cycles **Optical → Hand → Web → Optical**. A short
+A single button on GPIO 13 cycles **Optical → Hand → Web → Optical**. A short
 press is debounced by 200 ms. Switching modes always stops the motors first,
 so no stale command survives a switch. Holding the button keeps the motors
 stopped until it is released. The LCD shows the mode on line 1 and live
@@ -314,77 +330,80 @@ status on line 2 (distance / link state / IP).
 
 ### Car: AP + STA at the same time
 
-- `WIFI_MODE_APSTA`
-- **AP** interface: SSID `Car-01`, serves the web page at `192.168.4.1`.
+- Both `network.WLAN(AP_IF)` and `network.WLAN(STA_IF)` are active
+  (MicroPython keeps ESP32 in AP+STA mode when both are activated).
+- **AP** interface: SSID `Car-01`, password `12345678`, serves the web page
+  at `192.168.4.1`.
 - **STA** interface: used by ESP-NOW (it never joins a router).
-- Fixed **channel 6** — the AP dictates the channel; ESP-NOW inherits it.
+- Fixed **channel 6** — set on both the AP config and `sta.config(channel=6)`;
+  ESP-NOW inherits it. Power management is set to `PM_NONE` so the radio does
+  not sleep between packets.
 
 ### Hand: STA only, no connection
 
-- `WIFI_MODE_STA`, started but never connected.
-- Explicit `esp_wifi_set_channel(6)` so it transmits on the car's channel.
-- Default target: **broadcast** (`FF:FF:FF:FF:FF:FF`). The hand adds it as a
-  peer (ESP-NOW requires the broadcast address in the peer list) and sends
-  without knowing the car's address, so the link works with zero configuration.
-- Optional targeted mode: set `CAR_MAC` to the car's **STA MAC** (printed at
-  boot). The hand then adds it as a unicast peer instead.
+- `network.WLAN(STA_IF)` started but never connected; AP interface disabled.
+- `sta.config(channel=6)` so it transmits on the car's channel.
+- Default target: **broadcast** (`b'\xff\xff\xff\xff\xff\xff'`). The hand
+  adds it as a peer (`e.add_peer`) because ESP-NOW requires destination peers
+  to be registered, even for broadcast, and sends without knowing the car's
+  address, so the link works with zero configuration.
+- Optional targeted mode: set `CAR_MAC` in `hand/config.py` to the car's
+  **STA MAC** (printed at boot). The hand then adds it as a unicast peer
+  instead.
 
 ### Link API
 
-```cpp
-// car/main/net/link/link.hpp
-class Link {
-public:
-    bool init();
-    bool read(CarMsg* out);       // true if a new valid packet arrived
-    bool connected() const;       // packet within LINK_TIMEOUT_MS
-    const uint8_t* sta_mac() const;
-};
+```python
+# car/link.py
+class Link:
+    def init(self):                  # WiFi AP+STA, ESP-NOW, prints STA MAC
+    def read(self):                  # newest (left, right) or None
+    def connected(self):             # packet within LINK_TIMEOUT_MS
+    # sta_mac attribute holds the 6-byte STA MAC
 
-// hand/main/net/link/link.hpp
-class Link {
-public:
-    bool init(const uint8_t car_mac[6], uint8_t channel);
-    bool send(const CarMsg& msg);
-};
+# hand/link.py
+class Link:
+    def init(self, car_mac, channel):   # STA + channel + peer registration
+    def send(self, data):               # 4-byte packet over ESP-NOW
 
-// car/main/net/web_server/web_server.hpp
-class WebServer {
-public:
-    bool init();                     // HTTP :80 + WebSocket /ws
-    bool read(int* left, int* right); // newest browser command
-    bool connected() const;          // command within LINK_TIMEOUT_MS
-};
+# car/web_server.py
+class WebServer:
+    def init(self):                     # HTTP :80 + WebSocket /ws
+    def poll(self):                     # service connections (main loop)
+    def read(self):                     # newest (left, right) or None
+    def connected(self):                # command within LINK_TIMEOUT_MS
 ```
 
-### Callback discipline
+### Receive discipline
 
-The ESP-NOW receive callback runs in the WiFi task:
+In MicroPython the car polls the ESP-NOW receive queue from the main loop
+instead of using a callback:
 
-```cpp
-void Link::on_recv(const esp_now_recv_info_t*, const uint8_t* data, int len) {
-    if (len != sizeof(CarMsg)) return;
-
-    CarMsg msg;
-    std::memcpy(&msg, data, sizeof(msg));
-    if (msg.magic != CAR_MSG_MAGIC) return;
-
-    latest_ = msg;
-    has_new_ = true;
-    last_packet_ticks_ = xTaskGetTickCount();
-}
+```python
+def read(self):
+    while True:
+        mac, data = self.espnow.irecv(0)
+        if mac is None:
+            break
+        if len(data) != protocol.CAR_MSG_SIZE:
+            continue
+        magic, left, right, seq = protocol.unpack_msg(data)
+        if magic != protocol.CAR_MSG_MAGIC:
+            continue
+        self.latest = (left, right)
+        self.last_packet_ms = time.ticks_ms()
+    ...
 ```
 
-No hardware calls, no blocking. The callback has no `this` pointer, so it
-stores into static members of the single `Link` object; `read()` copies the
-packet and clears the flag. At 50 packets/s a lost duplicate is harmless —
-the 500 ms timeout is the real safety net.
+`irecv(0)` is non-blocking and reuses internal buffers, so polling every main
+loop iteration is cheap and allocates very little. At 50 packets/s a lost
+duplicate is harmless — the 500 ms timeout is the real safety net.
 
 Deep dive: [`esp-now-link.md`](esp-now-link.md).
 
 ## 9. Configuration
 
-All magic numbers live in each board's `config.hpp`.
+All magic numbers live in each board's `config.py`.
 
 ### Car
 
@@ -399,7 +418,7 @@ All magic numbers live in each board's `config.hpp`.
 | `ESCAPE_BACK_MS` | 300 | escape reverse phase |
 | `ESCAPE_TURN_MS` | 400 | escape spin phase |
 | `US_READ_GAP_MS` | 60 | anti-crosstalk gap |
-| `LINK_TIMEOUT_MS` | 500 | ESP-NOW safety stop |
+| `LINK_TIMEOUT_MS` | 500 | ESP-NOW/web safety stop |
 | `BUTTON_DEBOUNCE_MS` | 200 | mode button |
 | `LCD_I2C_ADDR` | 0x27 | try 0x3F if blank |
 | `IR_DETECTED_LEVEL` | 0 | active LOW module |
@@ -416,7 +435,7 @@ All magic numbers live in each board's `config.hpp`.
 | `SEND_INTERVAL_MS` | 20 | 50 Hz packets |
 | `MPU6050_ADDR` | 0x68 | GY-521 default |
 | `WIFI_CHANNEL` | 6 | must match the car |
-| `CAR_MAC` | broadcast | unicast MAC optional |
+| `CAR_MAC` | broadcast bytes | unicast MAC optional |
 | `PITCH_SIGN` | 1.0 | flip if forward/back is inverted |
 | `ROLL_SIGN` | 1.0 | flip if left/right is inverted |
 
@@ -431,41 +450,55 @@ All magic numbers live in each board's `config.hpp`.
 | 15–20° outward ultrasonic mounting | Wider field than parallel sensors, no blind center hole (30° would create one) |
 | 60 ms trigger gap | Two HC-SR04 facing forward would otherwise hear each other |
 | Class per driver | Each sensor is reusable/testable; two motors/sensors are just two objects |
-| Own LCD driver | No external component dependency; PCF8574 mapping is fixed and understood |
+| Own LCD driver | No external library dependency; PCF8574 mapping is fixed and understood |
 | IR as front bumper | Catches very close objects the ultrasonic sensors can miss; short range by nature |
-| Broadcast ESP-NOW by default | Works with zero MAC configuration; switch `CAR_MAC` to the car's STA MAC for a targeted link |
-| Separate IDF projects | Each board builds, flashes, and fails independently |
+| Broadcast ESP-NOW by default | Works with zero MAC configuration; set `CAR_MAC` to the car's STA MAC for a targeted link |
+| MicroPython instead of C++/ESP-IDF | No build toolchain; edit `.py` files directly on the board, easy to read and change |
+| Polling instead of callbacks/tasks | Single-threaded cooperative design: the main loop owns the motors, ESP-NOW and HTTP are drained non-blockingly |
+| Flat module layout | Simple to copy with `mpremote`; no package or build configuration needed |
 
 ## 11. Build and deployment
 
+No build step — just flash MicroPython once and upload the files:
+
 ```bash
-cd car  && idf.py set-target esp32 && idf.py build flash monitor
-cd hand && idf.py set-target esp32 && idf.py build flash monitor
+# one-time firmware install
+esptool.py --chip esp32 --port /dev/ttyUSB0 erase_flash
+esptool.py --chip esp32 --port /dev/ttyUSB0 --baud 460800 \
+    write_flash -z 0x1000 ESP32_GENERIC-<version>.bin
+
+# car
+cd car && for f in *.py index.html; do mpremote connect /dev/ttyUSB0 cp "$f" :; done
+mpremote connect /dev/ttyUSB0 reset
+
+# hand
+cd hand && for f in *.py; do mpremote connect /dev/ttyUSB1 cp "$f" :; done
+mpremote connect /dev/ttyUSB1 reset
 ```
 
-Two USB ports, two monitors. Requires ESP-IDF **v5.3 or newer** (tested with
-v6.1). The link uses `esp_now_recv_info_t`; the car also needs the split
-`esp_driver_gpio` / `esp_driver_ledc` components and the legacy I2C driver.
-WebSocket support is enabled by `CONFIG_HTTPD_WS_SUPPORT=y` in
-`car/sdkconfig.defaults`. See the README for the first-start setup.
+Two USB ports, two serial monitors (115200 baud). Requires MicroPython
+v1.24.1 or newer (fixes ESP32 AP channel config; `espnow` itself is available
+since v1.21) with the ESP32 `machine`, `network`, `espnow`, `hashlib` and
+`binascii` modules — all included in the standard ESP32 firmware. See the
+README for the first-start setup.
 
 ## 12. Status
 
 | Area | State |
 |---|---|
-| Drivers (car + hand) | implemented |
-| `protocol.hpp` | implemented |
-| `docs/` | pinout, link, architecture |
-| `net/link` | implemented and wired into both mains |
-| `net/web_server` | implemented (HTTP + WebSocket) |
-| `modes/optical` | implemented (proportional + escape) |
-| `modes/hand` | implemented (speeds + 500 ms timeout) |
-| `modes/web` | implemented (speeds + 500 ms timeout) |
-| `main.cpp` | implemented on both boards |
-| `web/index.html` | implemented, embedded in the binary |
-| Build | car and hand compile for `esp32` |
+| Drivers (car + hand) | implemented in MicroPython |
+| `protocol.py` | implemented |
+| `docs/` | pinout, link, architecture updated for MicroPython |
+| `link.py` | implemented on both boards |
+| `web_server.py` | implemented (HTTP + WebSocket) |
+| `mode_optical.py` | implemented (proportional + escape) |
+| `mode_hand.py` | implemented (speeds + 500 ms timeout) |
+| `mode_web.py` | implemented (speeds + 500 ms timeout) |
+| `main.py` | implemented on both boards |
+| `index.html` | served from the device filesystem |
 | Hardware test | not run yet |
 
-Next step: flash both boards and verify motors, sensors, mode button, glove
-direction signs, and the WiFi/web link on real hardware. The firmware builds
-cleanly, but no motor or sensor has been exercised in this environment.
+Next step: flash MicroPython, upload both boards, and verify motors, sensors,
+mode button, glove direction signs, and the WiFi/web link on real hardware.
+The Python sources pass syntax checks, but no motor or sensor has been
+exercised in this environment.
