@@ -23,13 +23,12 @@ def _lround(value):
 # distances; the IR sensor and a "both sides blocked" check trigger
 # a reverse + turn escape.
 class ModeOptical:
-    def __init__(self, left, right, us_left, us_right, ir, lcd):
+    def __init__(self, left, right, us_left, us_right, ir):
         self.left = left
         self.right = right
         self.us_left = us_left
         self.us_right = us_right
         self.ir = ir
-        self.lcd = lcd
 
         self.left_cm = 400
         self.right_cm = 400
@@ -39,7 +38,6 @@ class ModeOptical:
     def start(self):
         self._apply(0, 0)
         self.escape = None
-        self.lcd.print(1, "")
 
     def update(self):
         # 1. An escape phase is running: let it finish.
@@ -58,7 +56,6 @@ class ModeOptical:
 
         if self.left_cm < 0 or self.right_cm < 0:
             self._apply(0, 0)
-            self.lcd.print(1, "SENSOR ERR")
             return
 
         # 4. Both sides blocked: reverse + turn to get unstuck.
@@ -88,7 +85,6 @@ class ModeOptical:
         right = _clamp(_lround(base - steer), -100, 100)
 
         self._apply(left, right)
-        self._show_status(left, right)
 
     def name(self):
         return "OPTICAL"
@@ -101,7 +97,6 @@ class ModeOptical:
         self.escape = 'back'
         self.escape_start_ms = time.ticks_ms()
         self._apply(-config.DEFAULT_SPEED, -config.DEFAULT_SPEED)
-        self.lcd.print(1, "ESCAPE BACK")
 
     def _update_escape(self):
         elapsed_ms = time.ticks_diff(time.ticks_ms(), self.escape_start_ms)
@@ -112,7 +107,6 @@ class ModeOptical:
             self.escape = 'turn'
             self.escape_start_ms = time.ticks_ms()
             self._apply(config.DEFAULT_SPEED, -config.DEFAULT_SPEED)
-            self.lcd.print(1, "ESCAPE TURN")
             return
 
         # 'turn'
@@ -120,7 +114,3 @@ class ModeOptical:
             return
         self.escape = None
         self._apply(0, 0)
-
-    def _show_status(self, left, right):
-        self.lcd.print(1, "L%d R%d %d/%d" % (
-            self.left_cm, self.right_cm, left, right))

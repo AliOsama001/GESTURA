@@ -13,7 +13,7 @@ times per second; the car receives the latest one and drives the motors.
 ```
 [ Hand ESP32 ]                                [ Car ESP32 ]
   MPU6050  ->  calculate left/right  ->  CarMsg  ->  receive  ->  motors
-                  every 20 ms          (ESP-NOW)               LCD
+                  every 20 ms          (ESP-NOW)               mode LEDs
 ```
 
 - Direction: **hand -> car only**. The car never replies.

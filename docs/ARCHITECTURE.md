@@ -22,8 +22,7 @@ different jobs.
         │    │ pitch/roll             │        │  HC-SR04 ×2 (front L/R)     │
         │    ▼                        │        │  IR bumper (front center)   │
         │  angle → left/right  ───────┼─ESP-NOW┼─▶ mode logic                │
-        │  (50 packets/s)             │ 4 bytes│  LCD 16x2 (status)          │
-        │                             │        │  Button (mode select)       │
+        │  (50 packets/s)             │ 4 bytes│  Button (mode select)       │
         │                             │        │  WiFi AP → web page         │
         └─────────────────────────────┘        └─────────────────────────────┘
 ```
@@ -36,11 +35,11 @@ mode because both share the same radio and channel.
 
 | Board | Peripherals |
 |---|---|
-| Car | 4 motors via one L298N (left pair / right pair), 2× HC-SR04, 1× IR obstacle sensor, 16x2 I2C LCD, mode button, WiFi AP |
+| Car | 4 motors via one L298N (left pair / right pair), 2× HC-SR04, 1× IR obstacle sensor, mode button, mode LEDs, WiFi AP |
 | Hand | 1× MPU6050 accelerometer, battery, ESP-NOW sender |
 
-The hand board has **no LCD and no web server** — it only measures tilt and
-transmits.
+The hand board has **no motors, web server, or mode LEDs** — it only measures
+tilt and transmits.
 
 ## 3. Firmware layout
 
@@ -59,7 +58,7 @@ car/
     ├── protocol.py                CarMsg pack/unpack (identical copy in hand/)
     ├── drivers/
     │   ├── ir/ir.py               IrSensor class
-    │   ├── lcd/lcd.py             Lcd class (HD44780 over PCF8574)
+    │   ├── leds/leds.py           ModeLeds class (one LED per mode)
     │   ├── motors/motors.py       Motor class (one per side)
     │   └── ultrasonic/ultrasonic.py  Ultrasonic class (one per sensor)
     ├── modes/
@@ -113,12 +112,12 @@ class IrSensor:
     def init(self): ...
     def blocked(self):              # True = obstacle very close
 
-# drivers/lcd/lcd.py
-class Lcd:
-    def __init__(self, sda_pin, scl_pin, addr): ...
+# drivers/leds/leds.py
+class ModeLeds:
+    def __init__(self, pins, on_level=1): ...  # OPTICAL, HAND, WEB pins
     def init(self): ...
-    def print(self, row, text):     # pads to 16 chars
-    def clear(self): ...
+    def show(self, index):          # light only the active mode LED
+    def off(self): ...
 ```
 
 Implementation notes:
@@ -131,8 +130,9 @@ Implementation notes:
   triggers across *both* sensors, preventing crosstalk.
 - **IrSensor** is a one-pin digital `machine.Pin` read, active level from
   `config.py`.
-- **Lcd** implements the HD44780 4-bit protocol itself over `machine.I2C`
-  (PCF8574 backpack); no external library.
+- **ModeLeds** drives three plain `machine.Pin` outputs (GPIO 4, 5, 15 by
+  default). `show(index)` lights exactly one LED: green = Optical,
+  yellow = Hand, blue = Web. Default wiring is active low (`LED_ON_LEVEL = 0`).
 
 ### Hand
 
@@ -224,11 +224,11 @@ mapping math.
 
 ### Boot
 
-1. Initialize drivers: motors, ultrasonic, IR, LCD.
+1. Initialize drivers: motors, ultrasonic, IR, mode LEDs.
 2. Initialize `Link` (WiFi AP+STA, channel 6, ESP-NOW receiver).
 3. Initialize `WebServer` (non-blocking HTTP + WebSocket on port 80, serving
    `/` and `/ws`).
-4. Start in **Optical** mode; show it on the LCD.
+4. Start in **Optical** mode; light the Optical LED.
 
 ### Main loop
 
@@ -239,7 +239,7 @@ loop every ~20 ms:
     if button pressed (debounced, one-shot):
         stop motors
         next mode
-        update LCD
+        light matching mode LED
         call mode.start()
 
     if button held:
@@ -295,8 +295,6 @@ The 20 ms control loop cannot read both ultrasonic sensors quickly (each
 read needs 60 ms spacing), so a normal decision takes ~130 ms. Escape
 phases are non-blocking: `update()` returns immediately and the motors
 keep moving until the phase time is up (tracked with `time.ticks_ms()`).
-The LCD line 2 shows `L.. R.. left/right` so the equation can be watched
-live.
 
 **Hand**
 
@@ -307,8 +305,8 @@ keeping the newest one.
 
 **Web**
 
-The page at `web/index.html` opens a WebSocket to `/ws` and sends text commands
-`left,right`:
+The page at `web/index.html` opens a WebSocket to `/ws` and sends text
+commands `left,right`:
 
 ```
 "60,60"    forward at 60 %
@@ -335,8 +333,8 @@ device filesystem, so no internet is needed.
 A single button on GPIO 13 cycles **Optical → Hand → Web → Optical**. A short
 press is debounced by 200 ms. Switching modes always stops the motors first,
 so no stale command survives a switch. Holding the button keeps the motors
-stopped until it is released. The LCD shows the mode on line 1 and live
-status on line 2 (distance / link state / IP).
+stopped until it is released. The matching mode LED lights: green (GPIO 4)
+for Optical, yellow (GPIO 5) for Hand, blue (GPIO 15) for Web.
 
 ## 8. Network architecture
 
@@ -432,7 +430,6 @@ All magic numbers live in each board's `config.py`.
 | `US_READ_GAP_MS` | 60 | anti-crosstalk gap |
 | `LINK_TIMEOUT_MS` | 500 | ESP-NOW/web safety stop |
 | `BUTTON_DEBOUNCE_MS` | 200 | mode button |
-| `LCD_I2C_ADDR` | 0x27 | try 0x3F if blank |
 | `IR_DETECTED_LEVEL` | 0 | active LOW module |
 | `WIFI_AP_SSID` | `Car-01` | web-mode access point |
 | `WIFI_AP_PASSWORD` | `12345678` | WPA2 (>= 8 chars) |
@@ -462,7 +459,6 @@ All magic numbers live in each board's `config.py`.
 | 15–20° outward ultrasonic mounting | Wider field than parallel sensors, no blind center hole (30° would create one) |
 | 60 ms trigger gap | Two HC-SR04 facing forward would otherwise hear each other |
 | Class per driver | Each sensor is reusable/testable; two motors/sensors are just two objects |
-| Own LCD driver | No external library dependency; PCF8574 mapping is fixed and understood |
 | IR as front bumper | Catches very close objects the ultrasonic sensors can miss; short range by nature |
 | Broadcast ESP-NOW by default | Works with zero MAC configuration; set `CAR_MAC` to the car's STA MAC for a targeted link |
 | MicroPython instead of C++/ESP-IDF | No build toolchain; edit `.py` files directly on the board, easy to read and change |
@@ -508,6 +504,7 @@ README for the first-start setup.
 | `mode_web.py` | implemented (`modes/web/mode_web.py`, speeds + 500 ms timeout) |
 | `main.py` | implemented on both boards (`main/main.py`) |
 | `index.html` | served from the device filesystem (`web/index.html`) |
+| Mode LEDs | implemented (`drivers/leds/leds.py`, green/yellow/blue) |
 | Hardware test | not run yet |
 
 Next step: flash MicroPython, upload both boards, and verify motors, sensors,

@@ -3,7 +3,7 @@ from machine import Pin
 
 import config
 from drivers.ir.ir import IrSensor
-from drivers.lcd.lcd import Lcd
+from drivers.leds.leds import ModeLeds
 from drivers.motors.motors import Motor
 from drivers.ultrasonic.ultrasonic import Ultrasonic
 from modes.hand.mode_hand import ModeHand
@@ -34,17 +34,19 @@ def main():
 
     ir_front = IrSensor(config.PIN_IR_FRONT)
 
-    lcd = Lcd(config.PIN_I2C_SDA, config.PIN_I2C_SCL, config.LCD_I2C_ADDR)
+    mode_leds = ModeLeds(
+        (config.PIN_LED_MODE_OPTICAL,
+         config.PIN_LED_MODE_HAND,
+         config.PIN_LED_MODE_WEB),
+        config.LED_ON_LEVEL,
+    )
 
     motor_left.init()
     motor_right.init()
     us_left.init()
     us_right.init()
     ir_front.init()
-    lcd.init()
-
-    lcd.print(0, "ESP32 CAR")
-    lcd.print(1, "starting...")
+    mode_leds.init()
 
     # ---- Network objects ----
     radio_link = Link()
@@ -60,9 +62,9 @@ def main():
 
     # ---- Modes ----
     optical = ModeOptical(
-        motor_left, motor_right, us_left, us_right, ir_front, lcd)
-    hand_mode = ModeHand(motor_left, motor_right, radio_link, lcd)
-    web_mode = ModeWeb(motor_left, motor_right, web_server, lcd)
+        motor_left, motor_right, us_left, us_right, ir_front)
+    hand_mode = ModeHand(motor_left, motor_right, radio_link)
+    web_mode = ModeWeb(motor_left, motor_right, web_server)
 
     modes = (
         ("OPTICAL", optical),
@@ -72,10 +74,10 @@ def main():
     current = 0
 
     def enter_mode(index):
-        name, mode = modes[index]
+        _, mode = modes[index]
         motor_left.stop()
         motor_right.stop()
-        lcd.print(0, "MODE: " + name)
+        mode_leds.show(index)
         mode.start()
 
     print("car: ready - button cycles OPTICAL -> HAND -> WEB")

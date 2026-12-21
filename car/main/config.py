@@ -24,15 +24,17 @@ PIN_US_RIGHT_ECHO = 17
 PIN_IR_FRONT = 23
 IR_DETECTED_LEVEL = 0   # most modules go LOW on detection
 
-# ---- LCD 16x2 over I2C (0x3F if 0x27 shows nothing) ----
-PIN_I2C_SDA = 21
-PIN_I2C_SCL = 22
-LCD_I2C_ADDR = 0x27
-LCD_COLS = 16
-LCD_ROWS = 2
-
 # ---- Mode button (to GND, internal pull-up) ----
 PIN_MODE_BUTTON = 13
+
+# ---- Mode indicator LEDs (one per mode) ----
+# Recommended colors: green = OPTICAL, red = HAND, blue = WEB.
+# Default wiring is active low: 3.3 V -> resistor -> LED -> GPIO.
+# For active-high LEDs (GPIO -> resistor -> LED -> GND) set LED_ON_LEVEL = 1.
+PIN_LED_MODE_OPTICAL = 4
+PIN_LED_MODE_HAND    = 5
+PIN_LED_MODE_WEB     = 15
+LED_ON_LEVEL = 0
 
 # ---- WiFi AP (web mode) + ESP-NOW ----
 WIFI_AP_SSID = "Car-01"

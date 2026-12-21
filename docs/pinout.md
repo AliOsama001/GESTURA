@@ -14,7 +14,7 @@ Rules that always apply:
 Header sides are as seen from the top with the USB connector at the bottom:
 **left** is the `EN`/`VIN` header, **right** is the `3V3`/`D23` header.
 The motor driver and mode button use the left header; the ultrasonic and IR
-sensors and the LCD use the right header.
+sensors and the mode LEDs use the right header.
 
 | GPIO | Header | Function | Notes |
 |---:|---|---|---|
@@ -29,10 +29,11 @@ sensors and the LCD use the right header.
 | 18 | right | Ultrasonic **right TRIG** | |
 | 17 | right | Ultrasonic **right ECHO** | needs divider |
 | 23 | right | IR sensor **OUT** | front bumper |
-| 21 | right | LCD **SDA** | I2C |
-| 22 | right | LCD **SCL** | I2C |
 | 13 | left | Mode button | to GND, internal pull-up |
-| GND | — | common ground | L298N, sensors, LCD, battery |
+| 4 | right | Mode LED **OPTICAL** | green, active low |
+| 5 | right | Mode LED **HAND** | yellow, active low |
+| 15 | right | Mode LED **WEB** | blue, active low |
+| GND | — | common ground | L298N, sensors, LEDs, battery |
 
 Firmware constants: `car/main/config.py`.
 
@@ -82,19 +83,28 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
 - Turn the potentiometer so the LED lights only for objects within a few cm.
   This sensor is a **last-resort bumper**, not a range finder.
 
-### LCD 16x2 with I2C backpack
-
-- VCC **5 V**, GND, SDA → GPIO 21, SCL → GPIO 22.
-- Address is usually `0x27`; some modules use `0x3F`. Change `LCD_I2C_ADDR`
-  in `config.py` if the screen stays blank.
-- If the screen is blank but powered, turn the **contrast potentiometer** on
-  the back of the backpack.
-- Keep SDA/SCL wires short.
-
 ### Mode button
 
 - One side to **GPIO 13**, the other to **GND**.
 - Internal pull-up is enabled in firmware; a short press cycles the mode.
+
+### Mode indicator LEDs (x3)
+
+- One LED per mode, recommended colors: **green = Optical** (GPIO 4),
+  **yellow = Hand** (GPIO 5), **blue = Web** (GPIO 15).
+- Default wiring is **active low** (`LED_ON_LEVEL = 0`):
+
+```
+3.3 V ──[ 220–330 Ω ]── LED anode ── LED cathode ── GPIO 4 / 5 / 15
+```
+
+  A low GPIO sinks current and lights the LED; a high GPIO turns it off.
+- If your LEDs are wired active high (`GPIO → resistor → LED → GND`), set
+  `LED_ON_LEVEL = 1` in `car/main/config.py`.
+- GPIO 5 and 15 are strapping pins. The active-low wiring keeps them pulled
+  high at reset (their default levels); avoid strong pull-downs on them.
+- Do not move these LEDs to GPIO 12: pulling it high at boot selects 1.8 V
+  flash and can prevent the board from booting.
 
 ## Hand board (ESP32 #2)
 

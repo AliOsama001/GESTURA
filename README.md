@@ -5,7 +5,7 @@ A 4-wheel car built around **two ESP32 DevKit V1** boards, running
 
 | Board | Job |
 |---|---|
-| **Car** (ESP32 #1) | motors, 2 ultrasonic sensors, IR sensor, 16x2 LCD, WiFi AP, ESP-NOW receiver |
+| **Car** (ESP32 #1) | motors, 2 ultrasonic sensors, IR sensor, WiFi AP, ESP-NOW receiver |
 | **Hand** (ESP32 #2) | MPU6050 tilt sensor, ESP-NOW sender |
 
 ## Modes
@@ -16,8 +16,9 @@ A 4-wheel car built around **two ESP32 DevKit V1** boards, running
 | **Hand** | Tilt the glove; MPU6050 angles are sent to the car over ESP-NOW as left/right motor speeds |
 | **Web** | The car creates its own WiFi network; a phone browser controls it at `192.168.4.1` |
 
-One push button on the car cycles Optical → Hand → Web. The LCD shows the
-current mode and live status.
+One push button on the car cycles Optical → Hand → Web. Three colored LEDs
+indicate the active mode (green = Optical, yellow = Hand, blue = Web by
+default).
 
 ## Hardware
 
@@ -28,8 +29,8 @@ current mode and live status.
 | 4 | DC gear motors (2 left in parallel, 2 right in parallel) |
 | 2 | HC-SR04 ultrasonic sensors |
 | 1 | IR obstacle sensor (TCRT5000 / LM393 type) |
-| 1 | 16x2 character LCD with PCF8574 I2C backpack |
 | 1 | MPU6050 (GY-521) accelerometer module |
+| 3 | Mode indicator LEDs (green / yellow / blue) + 220–330 Ω resistors |
 | 1 | Push button |
 | — | Battery pack, switch, wires, chassis |
 
@@ -46,7 +47,7 @@ Car/
 │       ├── protocol.py        ESP-NOW message (same as hand/main/protocol.py)
 │       ├── drivers/
 │       │   ├── ir/ir.py       IR bumper: IrSensor class
-│       │   ├── lcd/lcd.py     16x2 I2C: Lcd class
+│       │   ├── leds/leds.py   Mode LEDs: ModeLeds class
 │       │   ├── motors/
 │       │   │   └── motors.py  L298N: Motor class (-100..100 %)
 │       │   └── ultrasonic/
@@ -157,12 +158,12 @@ More details: [`docs/esp-now-link.md`](docs/esp-now-link.md).
 ### Optical (default)
 
 Power the car. It starts in **OPTICAL** mode and drives around on its own,
-steering between obstacles. The LCD shows `MODE: OPTICAL`.
+steering between obstacles. The green mode LED is lit.
 
 ### Hand
 
 1. Power the hand board and hold it still during boot (~0.5 s).
-2. Short-press the car button once: the LCD shows `MODE: HAND`.
+2. Short-press the car button once: the yellow HAND mode LED lights.
 3. Tilt forward/back to drive, tilt left/right to steer. Flat hand = stop.
 4. If a direction is inverted, flip `PITCH_SIGN` or `ROLL_SIGN` in
    `hand/main/config.py` and upload the file again.
@@ -172,7 +173,7 @@ battery), the car stops automatically.
 
 ### Web
 
-1. Short-press the car button until the LCD shows `MODE: WEB`.
+1. Short-press the car button until the blue WEB mode LED lights.
 2. On a phone, connect to WiFi **`Car-01`**, password **`12345678`**.
 3. Open **`http://192.168.4.1`**.
 4. Hold the arrow buttons to drive; the slider sets the speed.
@@ -184,7 +185,8 @@ the page is closed, the car stops within 500 ms.
 ### Mode button
 
 A short press cycles **OPTICAL → HAND → WEB → OPTICAL**. Keep the button held
-to stop the motors immediately; release it to resume the selected mode.
+to stop the motors immediately; release it to resume the selected mode. The
+matching mode LED stays lit: green for Optical, yellow for Hand, blue for Web.
 
 ## Project status
 
@@ -195,7 +197,7 @@ to stop the motors immediately; release it to resume the selected mode.
 | Motor driver | done (`car/main/drivers/motors/motors.py`) |
 | Ultrasonic driver | done (`car/main/drivers/ultrasonic/ultrasonic.py`) |
 | IR driver | done (`car/main/drivers/ir/ir.py`) |
-| LCD driver | done (`car/main/drivers/lcd/lcd.py`) |
+| Mode LEDs | done (`car/main/drivers/leds/leds.py`) |
 | MPU6050 driver | done (`hand/main/drivers/mpu/mpu.py`) |
 | ESP-NOW link (both boards) | done (`net/link/link.py` on each board) |
 | Web server + page | done (`car/main/net/web_server/web_server.py`, `car/main/web/index.html`) |
