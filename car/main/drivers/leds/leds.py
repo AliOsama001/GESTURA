@@ -36,3 +36,27 @@ class ModeLeds:
         """Turn all mode LEDs off."""
         for pin in self.pins:
             pin.value(self.off_level)
+
+
+# Board built-in LED, used by HAND mode as the hand-link indicator.
+#
+#   builtin_led = BuiltinLed(config.PIN_BUILTIN_LED, config.BUILTIN_LED_ON_LEVEL)
+#   builtin_led.init()
+#   builtin_led.set(True)    # on
+#   builtin_led.off()        # off
+class BuiltinLed:
+    def __init__(self, pin, on_level=1):
+        self.pin_num = pin
+        self.on_level = on_level
+        self.off_level = 1 - on_level
+        self.pin = None
+
+    def init(self):
+        self.pin = Pin(self.pin_num, Pin.OUT)
+        self.off()
+
+    def set(self, on):
+        self.pin.value(self.on_level if on else self.off_level)
+
+    def off(self):
+        self.pin.value(self.off_level)

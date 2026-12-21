@@ -169,7 +169,8 @@ steering between obstacles. The green mode LED is lit.
    `hand/main/config.py` and upload the file again.
 
 If no ESP-NOW packet arrives for 500 ms (glove off, out of range, empty
-battery), the car stops automatically.
+battery), the car stops automatically. The car board's built-in LED stays on
+while the hand link is connected and turns off when the link disconnects.
 
 ### Web
 

@@ -18,15 +18,19 @@ def _would_block(exc):
     return code in ('EAGAIN', 'EWOULDBLOCK')
 
 
-class _Client:
-    __slots__ = ('sock', 'rx', 'tx', 'state', 'close_after_tx')
+# WebSocket client frames are allowed to be idle between commands; the
+# browser heartbeat arrives every 100 ms, so this only reaps dead connections.
+CLIENT_IDLE_TIMEOUT_MS = 5000
 
+
+class _Client:
     def __init__(self, sock):
         self.sock = sock
         self.rx = bytearray()
         self.tx = bytearray()
         self.state = 'http'
         self.close_after_tx = False
+        self.last_activity_ms = time.ticks_ms()
 
 
 # HTTP + WebSocket server for the browser control page.
@@ -94,7 +98,7 @@ class WebServer:
                 conn, _addr = self.sock.accept()
             except OSError as exc:
                 if not _would_block(exc):
-                    pass
+                    print('web: accept failed:', exc)
                 break
             if conn is None:
                 break
@@ -125,6 +129,7 @@ class WebServer:
                 return False
             if data:
                 client.rx.extend(data)
+                client.last_activity_ms = time.ticks_ms()
                 if len(client.rx) > 2048 and client.state == 'http':
                     return False
 
@@ -137,6 +142,9 @@ class WebServer:
         if not self._flush(client):
             return False
         if client.close_after_tx and not client.tx:
+            return False
+        if time.ticks_diff(
+                time.ticks_ms(), client.last_activity_ms) >= CLIENT_IDLE_TIMEOUT_MS:
             return False
         return True
 
@@ -151,7 +159,8 @@ class WebServer:
             return False
         if not sent:
             return False
-        del client.tx[:sent]
+        client.tx = client.tx[sent:]
+        client.last_activity_ms = time.ticks_ms()
         return True
 
     def _handle_http(self, client):
@@ -160,7 +169,7 @@ class WebServer:
 
         end = client.rx.find(b'\r\n\r\n')
         head = bytes(client.rx[:end])
-        del client.rx[:end + 4]
+        client.rx = client.rx[end + 4:]
 
         lines = head.split(b'\r\n')
         if not lines:
@@ -273,7 +282,8 @@ class WebServer:
                 payload = bytes(out)
             else:
                 payload = bytes(payload)
-            del rx[:total]
+            client.rx = rx[total:]
+            rx = client.rx
 
             if opcode == 0x1:          # text frame
                 try:

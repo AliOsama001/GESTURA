@@ -3,7 +3,7 @@ from machine import Pin
 
 import config
 from drivers.ir.ir import IrSensor
-from drivers.leds.leds import ModeLeds
+from drivers.leds.leds import BuiltinLed, ModeLeds
 from drivers.motors.motors import Motor
 from drivers.ultrasonic.ultrasonic import Ultrasonic
 from modes.hand.mode_hand import ModeHand
@@ -40,6 +40,8 @@ def main():
          config.PIN_LED_MODE_WEB),
         config.LED_ON_LEVEL,
     )
+    builtin_led = BuiltinLed(
+        config.PIN_BUILTIN_LED, config.BUILTIN_LED_ON_LEVEL)
 
     motor_left.init()
     motor_right.init()
@@ -47,6 +49,7 @@ def main():
     us_right.init()
     ir_front.init()
     mode_leds.init()
+    builtin_led.init()
 
     # ---- Network objects ----
     radio_link = Link()
@@ -63,7 +66,7 @@ def main():
     # ---- Modes ----
     optical = ModeOptical(
         motor_left, motor_right, us_left, us_right, ir_front)
-    hand_mode = ModeHand(motor_left, motor_right, radio_link)
+    hand_mode = ModeHand(motor_left, motor_right, radio_link, builtin_led)
     web_mode = ModeWeb(motor_left, motor_right, web_server)
 
     modes = (
@@ -77,6 +80,7 @@ def main():
         _, mode = modes[index]
         motor_left.stop()
         motor_right.stop()
+        builtin_led.off()
         mode_leds.show(index)
         mode.start()
 

@@ -28,13 +28,19 @@ IR_DETECTED_LEVEL = 0   # most modules go LOW on detection
 PIN_MODE_BUTTON = 13
 
 # ---- Mode indicator LEDs (one per mode) ----
-# Recommended colors: green = OPTICAL, red = HAND, blue = WEB.
+# Recommended colors: green = OPTICAL, yellow = HAND, blue = WEB.
 # Default wiring is active low: 3.3 V -> resistor -> LED -> GPIO.
 # For active-high LEDs (GPIO -> resistor -> LED -> GND) set LED_ON_LEVEL = 1.
 PIN_LED_MODE_OPTICAL = 4
 PIN_LED_MODE_HAND    = 5
 PIN_LED_MODE_WEB     = 15
 LED_ON_LEVEL = 0
+
+# ---- Board built-in LED (HAND mode link indicator) ----
+# Most ESP32 DevKit V1 boards have the built-in LED on GPIO 2, active high.
+# It is on while the hand link is connected in HAND mode, off otherwise.
+PIN_BUILTIN_LED = 2
+BUILTIN_LED_ON_LEVEL = 1
 
 # ---- WiFi AP (web mode) + ESP-NOW ----
 WIFI_AP_SSID = "Car-01"

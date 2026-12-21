@@ -33,6 +33,7 @@ sensors and the mode LEDs use the right header.
 | 4 | right | Mode LED **OPTICAL** | green, active low |
 | 5 | right | Mode LED **HAND** | yellow, active low |
 | 15 | right | Mode LED **WEB** | blue, active low |
+| 2 | onboard | Built-in LED | HAND link indicator, active high |
 | GND | — | common ground | L298N, sensors, LEDs, battery |
 
 Firmware constants: `car/main/config.py`.
@@ -105,6 +106,14 @@ That gives `5 V × 2 / (1 + 2) ≈ 3.3 V`.
   high at reset (their default levels); avoid strong pull-downs on them.
 - Do not move these LEDs to GPIO 12: pulling it high at boot selects 1.8 V
   flash and can prevent the board from booting.
+
+### Built-in LED (HAND link indicator)
+
+The car board's built-in LED (GPIO 2, active high on the DevKit V1) turns on
+in **HAND** mode while valid ESP-NOW packets are arriving, and turns off when
+the 500 ms link timeout expires or another mode is selected. Change
+`PIN_BUILTIN_LED` / `BUILTIN_LED_ON_LEVEL` in `car/main/config.py` if your
+board's built-in LED is wired differently.
 
 ## Hand board (ESP32 #2)
 

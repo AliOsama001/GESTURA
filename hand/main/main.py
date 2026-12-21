@@ -101,10 +101,13 @@ def main():
         msg = protocol.pack_msg(left, right, seq)
         seq = (seq + 1) & 0xFF
 
-        if link_ok and not link.send(msg) and not send_error_logged:
-            print("hand: esp_now_send failed - check the channel (%d)"
-                  % config.WIFI_CHANNEL)
-            send_error_logged = True
+        if link_ok:
+            if link.send(msg):
+                send_error_logged = False
+            elif not send_error_logged:
+                print("hand: esp_now_send failed - check the channel (%d)"
+                      % config.WIFI_CHANNEL)
+                send_error_logged = True
 
         log_counter += 1
         if log_counter >= 50:   # once per second at 50 Hz
