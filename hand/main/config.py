@@ -7,6 +7,10 @@ PIN_I2C_SDA = 21
 PIN_I2C_SCL = 22
 MPU6050_ADDR = 0x68
 
+# ---- Reset / re-zero direction button (to GND, internal pull-up) ----
+PIN_RESET_BUTTON = 12
+BUTTON_DEBOUNCE_MS = 200
+
 # ---- WiFi / ESP-NOW ----
 WIFI_CHANNEL = 6
 
@@ -17,12 +21,27 @@ WIFI_CHANNEL = 6
 CAR_MAC = b'\xff\xff\xff\xff\xff\xff'
 
 # ---- Behaviour ----
-ANGLE_DEADZONE_DEG = 8.0    # ignore small tilts
-MAX_TILT_DEG       = 45.0   # 45 deg = full speed
-SEND_INTERVAL_MS   = 20     # 50 packets per second
+DEMO_MODE              = False  # True: print MPU directions on serial (no driving)
+DEMO_PRINT_INTERVAL_MS = 200    # demo serial log interval
+ANGLE_DEADZONE_DEG     = 10.0   # ignore small tilts
+MAX_TILT_DEG           = 55.0   # 55 deg = full speed
+SEND_INTERVAL_MS       = 20     # 50 packets per second
 
-# Direction signs. If the car drives the wrong way, flip one of these:
-#   tilt forward but car reverses  -> PITCH_SIGN = -1
-#   tilt right but car turns left  -> ROLL_SIGN  = -1
-PITCH_SIGN = 1.0
+# Progressive sensitivity & gradual ramping (per SEND_INTERVAL_MS tick).
+# Lower curve blend gives gentler sensitivity on small tilts while still
+# reaching 100% at MAX_TILT_DEG. Ramp limits prevent sudden full-step jumps.
+THROTTLE_CURVE_BLEND   = 0.5    # 1.0 = linear, 0.0 = quadratic
+STEER_CURVE_BLEND      = 0.0    # quadratic steering for gentle small turns
+THROTTLE_RAMP_UP       = 4      # max %/tick accelerating (~0.5 s 0->100%)
+THROTTLE_RAMP_DOWN     = 8      # max %/tick slowing toward 0
+STEER_RAMP_UP          = 3      # max %/tick turning deeper (~0.66 s 0->100%)
+STEER_RAMP_DOWN        = 6      # max %/tick straightening toward 0
+
+# Axis mapping & direction signs.
+# Use DEMO_MODE = True first to see which raw axis moves for each tilt:
+#   tilting forward/back changes roll instead of pitch -> SWAP_AXES = True
+#   tilt forward but car reverses / shows BACKWARD    -> PITCH_SIGN = -1.0
+#   tilt right but car turns left / shows LEFT         -> ROLL_SIGN  = -1.0
+SWAP_AXES  = False
+PITCH_SIGN = -1.0
 ROLL_SIGN  = 1.0

@@ -1,7 +1,10 @@
 import time
 
 import config
+import control
+import demo
 import protocol
+from drivers.button.button import Button
 from drivers.mpu.mpu import Mpu
 from net.link.link import Link
 
@@ -9,50 +12,26 @@ from net.link.link import Link
 # =====================================================
 #  Hand / glove entry point
 #
-#  Every SEND_INTERVAL_MS:
-#    1. read the filtered pitch and roll
-#    2. convert each angle to a speed (-100..100)
-#    3. mix throttle + steer into left/right motor speeds
+#  When config.DEMO_MODE is True:
+#    runs demo.run() to inspect MPU6050 direction on serial
+#    without sending drive commands to the car.
+#
+#  Otherwise, every SEND_INTERVAL_MS:
+#    1. check reset button (GPIO12 -> GND) to re-zero neutral pose
+#    2. read the filtered pitch and roll
+#    3. map axes/signs and mix throttle + steer into left/right speeds
 #    4. send one CarMsg over ESP-NOW
 # =====================================================
 
-def _clamp_speed(value):
-    if value > 100:
-        return 100
-    if value < -100:
-        return -100
-    return value
-
-
-def _lround(value):
-    """Round half away from zero, like C lroundf()."""
-    if value >= 0:
-        return int(value + 0.5)
-    return -int(-value + 0.5)
-
-
-# 0 inside the deadzone, then linear up to +/-100 at MAX_TILT_DEG.
-def _angle_to_speed(angle_deg):
-    a = angle_deg
-    if a > 90.0:
-        a = 90.0
-    if a < -90.0:
-        a = -90.0
-
-    magnitude = abs(a)
-    if magnitude <= config.ANGLE_DEADZONE_DEG:
-        return 0
-
-    span = config.MAX_TILT_DEG - config.ANGLE_DEADZONE_DEG
-    speed = (magnitude - config.ANGLE_DEADZONE_DEG) * 100.0 / span
-    if speed > 100.0:
-        speed = 100.0
-
-    return _lround(-speed if a < 0.0 else speed)
-
-
 def main():
     mpu = Mpu(config.PIN_I2C_SDA, config.PIN_I2C_SCL, config.MPU6050_ADDR)
+    reset_btn = Button(config.PIN_RESET_BUTTON, config.BUTTON_DEBOUNCE_MS)
+    reset_btn.init()
+
+    if config.DEMO_MODE:
+        demo.run(mpu, reset_btn)
+        return
+
     link = Link()
 
     # Hold the glove still while the MPU learns the neutral position
@@ -65,38 +44,58 @@ def main():
         print("hand: check SDA=GPIO%d SCL=GPIO%d and the 3.3 V supply"
               % (config.PIN_I2C_SDA, config.PIN_I2C_SCL))
     else:
-        print("hand: MPU6050 ready")
+        print("hand: MPU6050 ready (gravity=%s)" % mpu.gravity_ref())
 
     link_ok = link.init(config.CAR_MAC, config.WIFI_CHANNEL)
     if not link_ok:
         print("hand: ESP-NOW init failed - see the error above")
 
+    print("hand: reset button on GPIO%d -> GND (re-zeros direction)"
+          % config.PIN_RESET_BUTTON)
     print("hand: sending every %d ms" % config.SEND_INTERVAL_MS)
 
     seq = 0
     log_counter = 0
     send_error_logged = False
     mpu_error_logged = False
+    shaper = control.DriveShaper()
 
     while True:
+        if reset_btn.pressed():
+            shaper.reset()
+            # Send stop first so the car halts during recalibration (~0.5 s).
+            msg = protocol.pack_msg(0, 0, seq)
+            seq = (seq + 1) & 0xFF
+            if link_ok:
+                link.send(msg)
+
+            print("hand: reset button pressed - hold still: recalibrating...")
+            mpu_ok = mpu.calibrate() if mpu_ok else mpu.init()
+            if mpu_ok:
+                pitch_off, roll_off = mpu.offsets()
+                print("hand: neutral reset (pitch=%+.1f deg, roll=%+.1f deg)"
+                      % (pitch_off, roll_off))
+            else:
+                print("hand: MPU6050 recalibration failed - sending stop commands")
+            time.sleep_ms(config.SEND_INTERVAL_MS)
+            continue
+
         left = 0
         right = 0
 
-        if mpu_ok:
+        if reset_btn.is_down():
+            # Holding the reset button keeps the car stopped until released.
+            shaper.reset()
+        elif mpu_ok:
             # A failed read sends 0/0: never keep driving on stale angles.
             if mpu.update():
                 mpu_error_logged = False
-
-                # Flip the sign constants in config.py if the car reacts
-                # in the wrong direction.
-                throttle = _angle_to_speed(config.PITCH_SIGN * mpu.pitch())
-                steer = _angle_to_speed(config.ROLL_SIGN * mpu.roll())
-
-                left = _clamp_speed(throttle + steer)
-                right = _clamp_speed(throttle - steer)
-            elif not mpu_error_logged:
-                print("hand: MPU read failed - sending stop commands")
-                mpu_error_logged = True
+                left, right, _, _ = shaper.update(mpu.pitch(), mpu.roll())
+            else:
+                shaper.reset()
+                if not mpu_error_logged:
+                    print("hand: MPU read failed - sending stop commands")
+                    mpu_error_logged = True
 
         msg = protocol.pack_msg(left, right, seq)
         seq = (seq + 1) & 0xFF
@@ -118,4 +117,5 @@ def main():
         time.sleep_ms(config.SEND_INTERVAL_MS)
 
 
-main()
+if __name__ == '__main__':
+    main()
